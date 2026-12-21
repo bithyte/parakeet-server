@@ -1,4 +1,4 @@
-.PHONY: build test integration measure fmt
+.PHONY: build test integration measure fmt image
 
 WHISPER_CPP_DIR ?= $(HOME)/opt/whisper.cpp
 LIBDIR ?= $(WHISPER_CPP_DIR)/build/bin
@@ -25,3 +25,7 @@ measure: build
 
 fmt:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "$$out"; exit 1; fi
+
+image:
+	podman build -t parakeet-server:dev .
+	podman build --build-arg BACKEND=cpu -t parakeet-server:dev-cpu .
