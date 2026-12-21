@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"time"
 
-	"parakeet-server/internal/audio"
-	"parakeet-server/internal/parakeet"
-	"parakeet-server/internal/pipeline"
-	"parakeet-server/internal/server"
+	"github.com/bithyte/parakeet-server/internal/audio"
+	"github.com/bithyte/parakeet-server/internal/parakeet"
+	"github.com/bithyte/parakeet-server/internal/pipeline"
+	"github.com/bithyte/parakeet-server/internal/server"
 )
 
 const serverVersion = "0.1.0"
@@ -52,8 +52,7 @@ type config struct {
 	FFmpegPath string // resolved from PATH
 }
 
-// MaxUploadBytes is the limit on the whole request body (MiB, as the Python
-// reference does).
+// MaxUploadBytes is the limit on the whole request body in bytes.
 func (c config) MaxUploadBytes() int64 { return int64(c.MaxUploadMB) * 1024 * 1024 }
 
 // flagError is a command line syntax error (unknown flag, bad value). main

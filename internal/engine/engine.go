@@ -4,7 +4,7 @@ package engine
 import (
 	"context"
 
-	"parakeet-server/internal/transcript"
+	"github.com/bithyte/parakeet-server/internal/transcript"
 )
 
 // Engine hands out sessions. A session holds the per-request decoding state;

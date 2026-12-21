@@ -7,7 +7,7 @@ package parakeet
 import (
 	"errors"
 
-	"parakeet-server/internal/engine"
+	"github.com/bithyte/parakeet-server/internal/engine"
 )
 
 // Options configures model loading.

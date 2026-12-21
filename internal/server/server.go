@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"parakeet-server/internal/pipeline"
-	"parakeet-server/internal/transcript"
+	"github.com/bithyte/parakeet-server/internal/pipeline"
+	"github.com/bithyte/parakeet-server/internal/transcript"
 )
 
 const route = "/v1/audio/transcriptions"

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// cutPoints loops NextCut the way the reference cut_points does: after each
+// cutPoints loops NextCut the way the server does: after each
 // cut the silences are shifted by it and those before it are dropped.
 func cutPoints(duration float64, sil []Silence, min, max float64) []float64 {
 	cuts := []float64{}

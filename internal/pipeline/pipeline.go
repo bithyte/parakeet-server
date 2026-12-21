@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"parakeet-server/internal/audio"
-	"parakeet-server/internal/engine"
-	"parakeet-server/internal/transcript"
+	"github.com/bithyte/parakeet-server/internal/audio"
+	"github.com/bithyte/parakeet-server/internal/engine"
+	"github.com/bithyte/parakeet-server/internal/transcript"
 )
 
 // Config tunes a Transcriber. Each chunk gets BaseTimeout plus its own

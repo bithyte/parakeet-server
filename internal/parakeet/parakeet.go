@@ -79,8 +79,8 @@ import (
 	"time"
 	"unsafe"
 
-	"parakeet-server/internal/engine"
-	"parakeet-server/internal/transcript"
+	"github.com/bithyte/parakeet-server/internal/engine"
+	"github.com/bithyte/parakeet-server/internal/transcript"
 )
 
 // minSamples is the shortest input passed to the library (0.1 s). Shorter

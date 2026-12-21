@@ -185,7 +185,7 @@ long-lived state was measured and kept the idle memory at the peak of the larges
 ## Known limits
 
 - Abort is coarse. The library only checks the abort flag between graph computes, so a client disconnect or SIGTERM takes
-  effect after the current chunk's encode (a few seconds on Vulkan with 120 s chunks in the reference measurements; shorter chunks should help, but abort latency wasn't measured here, and CPU is slower). On cancel or abort
+  effect after the current chunk's encode (a few seconds on Vulkan with 120 s chunks; shorter chunks should help, but abort latency wasn't measured here, and CPU is slower). On cancel or abort
   libparakeet logs `parakeet_full_with_state: failed to encode` to stderr even without `--verbose`; it contains no
   transcript text.
 - A crash inside ggml kills the process. llama-swap restarts it on the next request; a bare process needs a supervisor.
@@ -206,4 +206,4 @@ contain transcript text or upload filenames.
 
 The code in this repository is MIT (see [LICENSE](LICENSE)). It links [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 (MIT) and runs NVIDIA's Parakeet models, which are licensed CC-BY-4.0 by NVIDIA; the model files aren't part of this
-repository. `reference/` holds the earlier Python implementation, kept for history.
+repository.

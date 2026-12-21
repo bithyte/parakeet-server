@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"parakeet-server/internal/engine"
+	"github.com/bithyte/parakeet-server/internal/engine"
 )
 
 // Tests need PARAKEET_MODEL (a ggml Parakeet model) and, for audio tests,

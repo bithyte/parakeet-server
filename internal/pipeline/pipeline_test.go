@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"parakeet-server/internal/audio"
-	"parakeet-server/internal/engine"
-	"parakeet-server/internal/transcript"
+	"github.com/bithyte/parakeet-server/internal/audio"
+	"github.com/bithyte/parakeet-server/internal/engine"
+	"github.com/bithyte/parakeet-server/internal/transcript"
 )
 
 var chunkCfg = audio.ChunkConfig{ChunkMin: 60, ChunkMax: 120, SilenceDB: -35, SilenceS: 0.3}

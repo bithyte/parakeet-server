@@ -1,8 +1,7 @@
 # parakeet-server: spec
 
-Status: implemented, 2026-12-21. This file describes the Go server. The Python reference it started from is in
-`reference/`, untouched. Design reasoning is in `docs/superpowers/specs/2026-12-21-parakeet-server-design.md`; measurements are
-in `docs/measurements.md`. Usage is in `README.md`.
+Status: implemented, 2026-12-21. This file describes the Go server. Measurements are in `docs/measurements.md`. Usage is
+in `README.md`.
 
 ## What it is
 
@@ -158,10 +157,10 @@ Flags (the standard `flag` package; `-port` and `--port` both work):
 | `--verbose` | off (library logs) |
 | `--version` | prints server and library versions |
 
-`--cli` from the reference is gone: there's no `parakeet-cli` process. `ffmpeg` is taken from `PATH`. The ggml libs are found
+There's no `parakeet-cli` process. `ffmpeg` is taken from `PATH`. The ggml libs are found
 through the binary's rpath (`make build` sets it from `WHISPER_CPP_DIR`; the image uses `$ORIGIN/../lib`).
 
-The 50 / 25 chunk defaults come from measurement (`docs/measurements.md`). The reference used 120 / 60; on a 30 min file 50 / 25
+The 50 / 25 chunk defaults come from measurement (`docs/measurements.md`). Compared with 120 / 60, on a 30 min file 50 / 25
 had a 29 to 32 percent lower peak, was faster, and kept more words.
 
 ## Security
@@ -177,7 +176,7 @@ had a 29 to 32 percent lower peak, was faster, and kept more words.
 
 ## Packaging
 
-- Go module `parakeet-server`, standard library only, no `go.sum`. Exactly one package (`internal/parakeet`) imports `"C"`;
+- Go module `github.com/bithyte/parakeet-server`, standard library only, no `go.sum`. Exactly one package (`internal/parakeet`) imports `"C"`;
   a `!cgo` stub lets everything else build and test with `CGO_ENABLED=0`.
 - `make build WHISPER_CPP_DIR=...`, `make test`, `make integration PARAKEET_MODEL=...`, `make measure PARAKEET_MODEL=...`,
   `make image`.
@@ -194,7 +193,7 @@ had a 29 to 32 percent lower peak, was faster, and kept more words.
 - Integration (`make integration`, needs ffmpeg, the libs and a model): self-test, webm/opus and m4a input, a file longer than
   `chunk_max`, truncated upload, abort, SIGTERM exit.
 - Memory: `make measure`, results in `docs/measurements.md`.
-- Accuracy is not this project's job; measured separately on the reference (FLEURS en 4.4 % WER, ro 11.8 %, q8_0 Vulkan,
+- Accuracy is not this project's job; measured separately (FLEURS en 4.4 % WER, ro 11.8 %, q8_0 Vulkan,
   ~20x real time).
 
 ## Known limits
@@ -212,15 +211,3 @@ had a 29 to 32 percent lower peak, was faster, and kept more words.
 2. Speech-but-empty detection: the empty-result rule above (energy check per chunk, 10 s minimum).
 3. Model reload per request: gone. The model loads once; a state is created per request (3 to 14 ms, measured).
 4. Queue limit: `--max-queue`, 503 with `Retry-After`.
-
-## Open questions
-
-1. License: the code is MIT in `LICENSE`, which the owner hasn't confirmed. Models are NVIDIA CC-BY-4.0, whisper.cpp MIT.
-2. Name of the project/image and where it's published.
-
-## Reference
-
-`reference/parakeet_server.py` and `reference/test_parakeet_server.py` are the Python implementation running in the homelab
-since 2026-12-21 (llama-swap model `parakeet`, Open WebUI's speech-to-text). Kept for history; run
-`python3 -I reference/test_parakeet_server.py`. Known issues there that the Go server fixes: empty-text detection per chunk
-file only, the `--cli` homelab path, the whole body read into memory, and a model load per request.
