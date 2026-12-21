@@ -29,7 +29,7 @@ func TestConfigDefaults(t *testing.T) {
 	if c.Host != "127.0.0.1" || c.Port != 1 || c.Model != "m" || c.Threads != 8 {
 		t.Errorf("basic defaults: %+v", c)
 	}
-	if c.ChunkMax != 120 || c.ChunkMin != 60 || c.SilenceDB != -35 || c.SilenceS != 0.3 {
+	if c.ChunkMax != 50 || c.ChunkMin != 25 || c.SilenceDB != -35 || c.SilenceS != 0.3 {
 		t.Errorf("chunk defaults: %+v", c)
 	}
 	if c.MaxQueue != 4 || c.MaxUploadMB != 200 || c.MaxUploadBytes() != 200*1024*1024 {

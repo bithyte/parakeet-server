@@ -1,4 +1,4 @@
-.PHONY: build test integration fmt
+.PHONY: build test integration measure fmt
 
 WHISPER_CPP_DIR ?= $(HOME)/opt/whisper.cpp
 LIBDIR ?= $(WHISPER_CPP_DIR)/build/bin
@@ -18,6 +18,10 @@ test:
 integration: build
 	PARAKEET_BIN=$(CURDIR)/bin/parakeet-server PARAKEET_MODEL=$(PARAKEET_MODEL) PARAKEET_JFK=$(PARAKEET_JFK) \
 		go test -count=1 -timeout 30m -v ./integration
+
+measure: build
+	PARAKEET_BIN=$(CURDIR)/bin/parakeet-server PARAKEET_MODEL=$(PARAKEET_MODEL) PARAKEET_JFK=$(PARAKEET_JFK) \
+		scripts/measure-memory.sh
 
 fmt:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "$$out"; exit 1; fi
