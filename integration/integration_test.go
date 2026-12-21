@@ -606,17 +606,28 @@ func waitStored(t *testing.T, s *server, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(time.Minute)
-	for time.Now().Before(deadline) {
-		stored, _ := filepath.Glob(filepath.Join(s.tmpDir, "parakeet-*", "input"+filepath.Ext(path)))
+	pattern := filepath.Join(s.tmpDir, "parakeet-*", "input"+filepath.Ext(path))
+	start := time.Now()
+	for {
+		stored, _ := filepath.Glob(pattern)
 		for _, p := range stored {
 			if st, err := os.Stat(p); err == nil && st.Size() == fi.Size() {
 				return
 			}
 		}
+		select {
+		case <-s.done:
+			t.Fatalf("server exited during the upload (%v); stderr:\n%s", s.err, s.stderr)
+		default:
+		}
+		switch waited := time.Since(start); {
+		case len(stored) == 0 && waited > 10*time.Second:
+			t.Fatalf("no %s appeared within 10 s; stderr:\n%s", pattern, s.stderr)
+		case waited > time.Minute:
+			t.Fatalf("upload not fully stored within 1 min; stderr:\n%s", s.stderr)
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("upload not stored within 1 min; stderr:\n%s", s.stderr)
 }
 
 func TestTruncatedUpload(t *testing.T) {
@@ -639,9 +650,15 @@ func TestTruncatedUpload(t *testing.T) {
 		if text == "" {
 			t.Error("200 with empty text")
 		}
-		words := strings.Fields(text)
-		if n := min(3, len(words)); !strings.Contains(full, strings.Join(words[:n], " ")) {
-			t.Errorf("text %q does not start like the JFK sentence", text)
+		// The last word may be cut mid-word, so it is not compared.
+		words, want := strings.Fields(text), strings.Fields(full)
+		if len(words) > len(want) {
+			t.Fatalf("text %q is longer than the JFK sentence", text)
+		}
+		for i := 0; i+1 < len(words); i++ {
+			if words[i] != want[i] {
+				t.Fatalf("text %q is not a prefix of the JFK sentence (word %d is %q, want %q)", text, i, words[i], want[i])
+			}
 		}
 	case http.StatusBadRequest:
 	default:
