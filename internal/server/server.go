@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -197,9 +198,13 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) *reply {
 	s.track(dir)
 	defer s.untrack(dir)
 
-	body := http.MaxBytesReader(w, r.Body, max)
+	body := &countReader{r: http.MaxBytesReader(w, r.Body, max)}
 	up, uerr := readUpload(body, r.Header.Get("Content-Type"), dir, max)
 	if uerr != nil {
+		if uerr.status == http.StatusBadRequest && body.n == 0 && (uerr.cause == nil || errors.Is(uerr.cause, io.EOF)) {
+			// An empty chunked body: the same 413 as Content-Length 0.
+			uerr = &uploadError{status: http.StatusRequestEntityTooLarge, msg: tooLargeMsg(max)}
+		}
 		s.log.Printf("upload rejected (%d): %v", uerr.status, uerr)
 		rep := errReply(uerr.status, uerr.msg)
 		rep.closeConn = true
@@ -272,4 +277,16 @@ func (s *Server) canceled(r *http.Request) *reply {
 		return nil
 	}
 	return errReply(http.StatusServiceUnavailable, "server is shutting down")
+}
+
+// countReader counts the bytes read through it.
+type countReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }

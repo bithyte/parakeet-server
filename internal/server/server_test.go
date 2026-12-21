@@ -302,6 +302,15 @@ func TestErrors(t *testing.T) {
 			t.Fatal(code)
 		}
 	})
+	t.Run("empty chunked body", func(t *testing.T) {
+		req := "POST " + route + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\nContent-Type: " +
+			okCtype + "\r\n\r\n0\r\n\r\n"
+		code, _, body := rawRequest(t, e.addr(), req)
+		if code != 413 {
+			t.Fatalf("%d %s", code, body)
+		}
+		errMessage(t, body, "invalid_request_error")
+	})
 	t.Run("malformed chunked", func(t *testing.T) {
 		req := "POST " + route + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\nContent-Type: " +
 			okCtype + "\r\n\r\nZZZ\r\nabc\r\n0\r\n\r\n"
@@ -309,6 +318,43 @@ func TestErrors(t *testing.T) {
 			t.Fatalf("%d %s", code, body)
 		}
 	})
+}
+
+func TestFieldsAreBounded(t *testing.T) {
+	e := newEnv(t, Config{})
+	// Unknown fields are read and dropped: any number of them is fine.
+	parts := []part{field("response_format", "text")}
+	for i := 0; i < 500; i++ {
+		parts = append(parts, field(fmt.Sprintf("junk%d", i), "x"))
+	}
+	parts = append(parts, filePart("a.wav", []byte("x")))
+	if code, _, body := postParts(t, e, parts...); code != 200 || body != "Salut lume.\n" {
+		t.Fatalf("%d %q", code, body)
+	}
+	// Only the fields the server uses are stored.
+	ctype, body := multipartBody(t, parts...)
+	up, uerr := readUpload(bytes.NewReader(body), ctype, t.TempDir(), 1<<20)
+	if uerr != nil {
+		t.Fatal(uerr)
+	}
+	if len(up.fields) != 1 || up.first("response_format") != "text" {
+		t.Fatalf("stored fields: %v", up.fields)
+	}
+	// A kept field may repeat up to the cap, not beyond.
+	rep := func(n int) int {
+		parts := []part{filePart("a.wav", []byte("x"))}
+		for i := 0; i < n; i++ {
+			parts = append(parts, field("timestamp_granularities[]", "word"))
+		}
+		code, _, _ := postParts(t, e, parts...)
+		return code
+	}
+	if code := rep(maxFieldValues); code != 200 {
+		t.Fatalf("%d values: %d", maxFieldValues, code)
+	}
+	if code := rep(maxFieldValues + 1); code != 400 {
+		t.Fatalf("%d values: %d", maxFieldValues+1, code)
+	}
 }
 
 func TestChunkedUpload(t *testing.T) {

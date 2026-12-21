@@ -16,6 +16,18 @@ import (
 // maxFieldBytes caps every non-file form field.
 const maxFieldBytes = 4096
 
+// maxFieldValues caps how many values a kept field may collect, so a body of
+// many tiny parts cannot grow memory.
+const maxFieldValues = 16
+
+// keptFields are the only form fields the server uses. Every other part is
+// read through the size check and dropped.
+var keptFields = map[string]bool{
+	"response_format":           true,
+	"language":                  true,
+	"timestamp_granularities[]": true,
+}
+
 var suffixRE = regexp.MustCompile(`^\.[A-Za-z0-9]{1,9}$`)
 
 // upload is a parsed request body: the file part saved on disk plus the
@@ -135,6 +147,13 @@ func readUpload(body io.Reader, contentType, dir string, limit int64) (*upload, 
 			if len(val) > maxFieldBytes {
 				return nil, &uploadError{status: http.StatusBadRequest,
 					msg: fmt.Sprintf("form field too large (max %d bytes)", maxFieldBytes)}
+			}
+			if !keptFields[name] {
+				continue
+			}
+			if len(up.fields[name]) >= maxFieldValues {
+				return nil, &uploadError{status: http.StatusBadRequest,
+					msg: fmt.Sprintf("too many values for form field (max %d)", maxFieldValues)}
 			}
 			up.fields[name] = append(up.fields[name], string(val))
 		}
