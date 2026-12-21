@@ -178,3 +178,18 @@ func TestSuspiciousEmpty(t *testing.T) {
 		t.Error("40% loud should not be suspicious")
 	}
 }
+
+// Speech has energy in almost every 20-30 ms frame but many quiet samples
+// inside each frame (zero crossings, low parts of the waveform), so fewer than
+// half its samples clear the threshold.
+func TestSuspiciousEmptyCountsFrames(t *testing.T) {
+	pcm := make([]float32, 12*SampleRate)
+	for i := range pcm {
+		if i%400 < 160 { // 40% of each 25 ms frame is loud
+			pcm[i] = 0.5
+		}
+	}
+	if !SuspiciousEmpty(pcm, -35) {
+		t.Error("loud energy in every frame should be suspicious even with 40% loud samples")
+	}
+}

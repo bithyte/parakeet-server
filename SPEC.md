@@ -120,9 +120,10 @@ Per request:
 10. Build and write the response; one log line; delete the temp dir (always, also on error, panic or cancel); kill ffmpeg if
     still running.
 
-Empty-result rule: a chunk with no words is not an error by itself. It is a 500 only if it is at least 10 s long and more than
-half its samples are above the silence threshold. `--allow-empty` turns the check off. Long digital silence is a 200 with
-empty text.
+Empty-result rule: a chunk with no words is not an error by itself. It is suspicious if it is at least 10 s long and more
+than half its 25 ms frames have an RMS above the silence threshold. A suspicious chunk is transcribed once more with its start
+moved 0.5 s later (the skipped 0.5 s is lost); if that also has no words it is a 500. `--allow-empty` keeps the empty chunk
+instead of failing. Long digital silence is a 200 with empty text.
 
 Startup: flag checks (`0 < chunk_min < chunk_max`, model file exists, `ffmpeg` on `PATH`), load the model, self-test (1 s of
 generated silence through ffmpeg and the engine), then listen. Any failure: one log line, exit 1 (a flag syntax error exits 2).
@@ -208,6 +209,6 @@ had a 29 to 32 percent lower peak, was faster, and kept more words.
 ## Resolved questions
 
 1. `verbose_json`, `srt`, `vtt`: yes. libparakeet exposes per-token times, so all three are built in-process.
-2. Speech-but-empty detection: the empty-result rule above (energy check per chunk, 10 s minimum).
+2. Speech-but-empty detection: the empty-result rule above (frame energy check per chunk, 10 s minimum, one shifted retry).
 3. Model reload per request: gone. The model loads once; a state is created per request (3 to 14 ms, measured).
 4. Queue limit: `--max-queue`, 503 with `Retry-After`.

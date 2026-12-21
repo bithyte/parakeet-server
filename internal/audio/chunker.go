@@ -94,18 +94,29 @@ func (c *Chunker) Next() (Chunk, error) {
 	return chunk, nil
 }
 
+// frameSamples is the 25 ms frame SuspiciousEmpty measures energy over.
+const frameSamples = SampleRate / 40
+
 // SuspiciousEmpty reports whether an empty transcript for pcm looks wrong:
-// at least 10 s of audio with more than half the samples above silenceDB.
+// at least 10 s of audio with more than half its 25 ms frames having an RMS
+// above silenceDB. Frames, not samples: speech keeps under half its samples
+// above the threshold even when it fills the whole chunk.
 func SuspiciousEmpty(pcm []float32, silenceDB float64) bool {
 	if len(pcm) < 10*SampleRate {
 		return false
 	}
-	thr := amplitudeThreshold(silenceDB)
-	loud := 0
-	for _, x := range pcm {
-		if x > thr || x < -thr {
+	thr := float64(amplitudeThreshold(silenceDB))
+	frames, loud := 0, 0
+	for start := 0; start < len(pcm); start += frameSamples {
+		frame := pcm[start:min(start+frameSamples, len(pcm))]
+		var sum float64
+		for _, x := range frame {
+			sum += float64(x) * float64(x)
+		}
+		frames++
+		if math.Sqrt(sum/float64(len(frame))) > thr {
 			loud++
 		}
 	}
-	return loud*2 > len(pcm)
+	return loud*2 > frames
 }

@@ -103,10 +103,22 @@ func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		if len(c.Tokens) == 0 && strings.TrimSpace(c.Text) == "" {
-			if !t.Config.AllowEmpty && audio.SuspiciousEmpty(chunk.PCM, t.Config.Chunk.SilenceDB) {
+		if isEmpty(c) && audio.SuspiciousEmpty(chunk.PCM, t.Config.Chunk.SilenceDB) {
+			// The decoder sometimes returns nothing for clear speech depending
+			// on where the chunk starts; a later start often recovers it.
+			retry := audio.Chunk{Offset: chunk.Offset + retryShift, PCM: chunk.PCM[retryShift*audio.SampleRate:]}
+			r, err := t.transcribe(ctx, sess, retry)
+			if err != nil {
+				return Result{}, err
+			}
+			if !isEmpty(r) {
+				r.Offset, r.Duration = c.Offset, c.Duration
+				c = r
+			} else if !t.Config.AllowEmpty {
 				return Result{}, fmt.Errorf("chunk at %.1f s produced no text", chunk.Offset)
 			}
+		}
+		if isEmpty(c) {
 			res.EmptyChunks++
 		}
 		res.Chunks = append(res.Chunks, c)
@@ -132,6 +144,14 @@ func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 	}
 	res.Duration = float64(chunker.Samples()) / audio.SampleRate
 	return res, nil
+}
+
+// retryShift is how far, in seconds, the start of a suspiciously empty chunk
+// moves for its one retry. The skipped audio is not transcribed.
+const retryShift = 0.5
+
+func isEmpty(c transcript.Chunk) bool {
+	return len(c.Tokens) == 0 && strings.TrimSpace(c.Text) == ""
 }
 
 // exitedWithStatus reports whether err is a process that ran to its own exit

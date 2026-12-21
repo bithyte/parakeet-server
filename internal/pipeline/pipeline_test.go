@@ -382,3 +382,44 @@ func TestRunCancelWithDecodeFailureIsNotInputError(t *testing.T) {
 		t.Fatalf("got %v, want wrapped context.Canceled", err)
 	}
 }
+
+func TestRunRetriesEmptyChunkShifted(t *testing.T) {
+	e := &fakeEngine{replies: []reply{{text: ""}, {text: "hi", tokens: oneToken()}}}
+	res, err := newT(e, &fakeDecoder{pcm: sine(30)}, false).Run(context.Background(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{30 * audio.SampleRate, 29*audio.SampleRate + audio.SampleRate/2}; fmt.Sprint(e.lens) != fmt.Sprint(want) {
+		t.Fatalf("transcribe lengths %v, want %v", e.lens, want)
+	}
+	if res.EmptyChunks != 0 || len(res.Chunks) != 1 || res.Chunks[0].Text != "hi" {
+		t.Fatalf("result %+v", res)
+	}
+	if c := res.Chunks[0]; c.Offset != 0 || c.Duration != 30 {
+		t.Fatalf("chunk offset/duration %v/%v, want 0/30", c.Offset, c.Duration)
+	}
+	if tok := res.Chunks[0].Tokens[0]; tok.Start != 1.5 || tok.End != 2.0 {
+		t.Fatalf("token times %v-%v, want 1.5-2.0", tok.Start, tok.End)
+	}
+}
+
+func TestRunEmptyRetryStillFails(t *testing.T) {
+	e := &fakeEngine{replies: []reply{{text: ""}}}
+	_, err := newT(e, &fakeDecoder{pcm: sine(30)}, false).Run(context.Background(), "x")
+	if err == nil || !strings.Contains(err.Error(), "chunk at 0.0 s produced no text") {
+		t.Fatalf("err %v", err)
+	}
+	if len(e.lens) != 2 {
+		t.Fatalf("%d transcribe calls, want 2", len(e.lens))
+	}
+}
+
+func TestRunNoRetryForQuietEmptyChunk(t *testing.T) {
+	e := &fakeEngine{replies: []reply{{text: ""}}}
+	if _, err := newT(e, &fakeDecoder{pcm: zeros(30)}, false).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.lens) != 1 {
+		t.Fatalf("%d transcribe calls, want 1", len(e.lens))
+	}
+}

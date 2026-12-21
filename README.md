@@ -129,8 +129,8 @@ Errors look like `{"error":{"message":"...","type":"invalid_request_error"}}`; `
 If ffmpeg exits with an error after it has already produced audio (a truncated or corrupt upload, say), the request returns
 200 with the transcript of what was decoded, and the server logs one line. A decoder killed mid-file is 500. A file with no
 audio at all is 400. Silence or noise that produces no words
-is a normal 200 with empty text; only a chunk of at least 10 s with more than half its samples above the silence threshold
-and no words is treated as a failure.
+is a normal 200 with empty text. A chunk of at least 10 s with more than half its 25 ms frames above the silence threshold
+and no words is retried once starting 0.5 s later, and treated as a failure if that is empty too.
 
 ### `GET /health`, `GET /v1/audio/transcriptions/health`
 
