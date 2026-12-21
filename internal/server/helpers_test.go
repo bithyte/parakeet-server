@@ -228,8 +228,7 @@ func postParts(t *testing.T, e *env, parts ...part) (int, http.Header, string) {
 	return post(t, e.url(), ctype, body)
 }
 
-// rawRequest sends raw bytes and reads one response. It closes the write side
-// afterwards only when closeWrite is set.
+// rawRequest sends raw bytes and reads one response.
 func rawRequest(t *testing.T, addr, req string) (int, http.Header, string) {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)

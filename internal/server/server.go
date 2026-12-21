@@ -42,8 +42,9 @@ type Server struct {
 	root       context.Context // cancelled by Shutdown
 	cancelRoot context.CancelFunc
 
-	mu   sync.Mutex
-	dirs map[string]struct{} // temp dirs of requests in flight
+	mu       sync.Mutex
+	dirs     map[string]struct{} // temp dirs of requests in flight
+	shutdown bool                // set by Shutdown; track refuses new dirs
 
 	// hook, when set (tests only), is called with "entered", "waiting" and
 	// "done" at the matching points of a transcription request.
@@ -75,6 +76,7 @@ func (s *Server) Shutdown(wait time.Duration) (idle bool) {
 	idle = s.gate.Close(wait)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.shutdown = true
 	for d := range s.dirs {
 		os.RemoveAll(d)
 		delete(s.dirs, d)
@@ -88,10 +90,16 @@ func (s *Server) emit(event string) {
 	}
 }
 
-func (s *Server) track(dir string) {
+// track registers dir for removal by Shutdown. It reports false, and does
+// not register dir, once Shutdown has cleaned up; the caller removes dir.
+func (s *Server) track(dir string) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shutdown {
+		return false
+	}
 	s.dirs[dir] = struct{}{}
-	s.mu.Unlock()
+	return true
 }
 
 func (s *Server) untrack(dir string) {
@@ -195,7 +203,10 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) *reply {
 		s.log.Printf("create temp dir: %v", err)
 		return errReply(http.StatusInternalServerError, "transcription failed")
 	}
-	s.track(dir)
+	if !s.track(dir) {
+		os.RemoveAll(dir)
+		return s.canceled(r)
+	}
 	defer s.untrack(dir)
 
 	body := &countReader{r: http.MaxBytesReader(w, r.Body, max)}
@@ -228,6 +239,12 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) *reply {
 	s.emit("waiting")
 	if err := t.Wait(ctx); err != nil {
 		s.log.Printf("gave up waiting: %v", err)
+		return s.canceled(r)
+	}
+	// Shutdown cancels ctx asynchronously, so a waiter can win the slot
+	// after it started; check the root directly before running.
+	if s.root.Err() != nil {
+		t.Release()
 		return s.canceled(r)
 	}
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -448,14 +449,17 @@ func TestContentLengthOverLimitIsRejectedUnread(t *testing.T) {
 func TestInputErrorIs400ServerErrorIs500(t *testing.T) {
 	e := newEnv(t, Config{})
 	e.runner.script = func(context.Context, string) (pipeline.Result, error) {
-		return pipeline.Result{}, &pipeline.InputError{Msg: "could not decode audio: Invalid data"}
+		return pipeline.Result{}, &pipeline.InputError{Msg: "could not decode audio", Err: errors.New("exit status 1: /tmp/parakeet-1/input.wav: Invalid data")}
 	}
 	code, _, body := postParts(t, e, filePart("a.wav", []byte("x")))
 	if code != 400 {
 		t.Fatalf("%d %s", code, body)
 	}
-	if msg := errMessage(t, body, "invalid_request_error"); msg != "could not decode audio: Invalid data" {
+	if msg := errMessage(t, body, "invalid_request_error"); msg != "could not decode audio" {
 		t.Fatalf("message %q", msg)
+	}
+	if !strings.Contains(e.logs.String(), "/tmp/parakeet-1/input.wav: Invalid data") {
+		t.Fatalf("decoder detail missing from the log: %q", e.logs.String())
 	}
 
 	e.runner.script = func(context.Context, string) (pipeline.Result, error) {
@@ -763,5 +767,49 @@ func TestLogHasNoTextOrFilename(t *testing.T) {
 	line := regexp.MustCompile(`(?m)^parakeet-server: 10 bytes, 4\.0 s audio, 1 chunk\(s\), 0 empty, \d+\.\d s, 2 words$`)
 	if !line.MatchString(logs) {
 		t.Errorf("no stats line in log:\n%s", logs)
+	}
+}
+
+// A waiter can win the run slot after Shutdown cancelled the root but before
+// the AfterFunc cancelled its own context. It must not start work.
+func TestWaiterAfterShutdownDoesNotRun(t *testing.T) {
+	e := newEnv(t, Config{})
+	e.srv.hook = func(ev string) {
+		if ev == "waiting" {
+			e.srv.cancelRoot()
+		}
+		e.events <- ev
+	}
+	code, _, body := postParts(t, e, filePart("a.wav", []byte("x")))
+	if code != 503 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if n := e.runner.count(); n != 0 {
+		t.Fatalf("runner calls: %d, want 0", n)
+	}
+}
+
+// A request that gets past the first shutdown check but creates its temp dir
+// after Shutdown's cleanup removes the dir itself and gets a 503.
+func TestTempDirAfterShutdownIsRefused(t *testing.T) {
+	e := newEnv(t, Config{})
+	e.srv.hook = func(ev string) {
+		if ev == "entered" {
+			e.srv.Shutdown(0)
+		}
+		e.events <- ev
+	}
+	code, _, body := postParts(t, e, filePart("a.wav", []byte("x")))
+	if code != 503 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if left := e.tmpEntries(t); len(left) != 0 {
+		t.Fatalf("temp dirs left: %v", left)
+	}
+	if n := e.runner.count(); n != 0 {
+		t.Fatalf("runner calls: %d, want 0", n)
+	}
+	if e.srv.track(filepath.Join(e.tmp, "x")) {
+		t.Fatal("track accepted a dir after Shutdown")
 	}
 }
