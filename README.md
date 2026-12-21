@@ -58,7 +58,7 @@ podman run --rm -p 8080:8080 \
 `--host 0.0.0.0` is needed for the published port to reach the server inside the container. For the CPU image, use
 `parakeet-server:dev-cpu` and drop `--device` and `--group-add`. With rootless podman, leaving out
 `--group-add keep-groups` makes the render node unreadable and the server silently falls back to the CPU (the startup log
-shows which device is in use).
+shows `gpu=on device=N` or `gpu=off`, and the ggml devices found; no GPU among them means it's on the CPU).
 
 ## Flags
 
@@ -86,7 +86,7 @@ Go's `flag` package accepts `-port` and `--port` alike.
 Uploads sit on disk under `--tmp-dir` while they're processed, so the worst case there is `(max-queue + 1) * max-upload-mb`.
 
 Startup checks the flags, finds `ffmpeg`, loads the model and runs a self-test (1 s of silence through the whole path)
-before it listens. Any failure logs one line and exits 1. SIGTERM or SIGINT stops accepting, aborts the running
+before it listens. Any failure logs one line and exits 1 (a flag syntax error exits 2). SIGTERM or SIGINT stops accepting, aborts the running
 transcription and exits (works as PID 1).
 
 ## API
@@ -126,8 +126,9 @@ Errors look like `{"error":{"message":"...","type":"invalid_request_error"}}`; `
 | 500 | the engine failed, or a long stretch of loud audio came back with no words (see `--allow-empty`) |
 | 503 | `--max-queue` requests already waiting (with `Retry-After`), or the server is shutting down |
 
-If ffmpeg fails after it has already produced audio (a truncated upload, say), the request returns 200 with the transcript of
-what was decoded, and the server logs one line. A file with no audio at all is 400. Silence or noise that produces no words
+If ffmpeg exits with an error after it has already produced audio (a truncated or corrupt upload, say), the request returns
+200 with the transcript of what was decoded, and the server logs one line. A decoder killed mid-file is 500. A file with no
+audio at all is 400. Silence or noise that produces no words
 is a normal 200 with empty text; only a chunk of at least 10 s with more than half its samples above the silence threshold
 and no words is treated as a failure.
 

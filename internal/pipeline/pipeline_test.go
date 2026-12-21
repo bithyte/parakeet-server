@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -200,17 +201,57 @@ func TestRunEmptyAudioIsInputError(t *testing.T) {
 	}
 }
 
+// procErr runs a shell snippet and returns its *exec.ExitError wrapped the
+// way audio.FFmpeg wraps it, with a stderr tail after the cause.
+func procErr(t *testing.T, script string) error {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	err := exec.Command("sh", "-c", script).Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		t.Fatalf("sh -c %q: %v, want an ExitError", script, err)
+	}
+	return fmt.Errorf("%w: /tmp/parakeet-1/input.webm: Invalid data found", err)
+}
+
+// exitErr is a decoder that exited on its own with status 1.
+func exitErr(t *testing.T) error { return procErr(t, "exit 1") }
+
+// killedErr is a decoder killed by SIGKILL.
+func killedErr(t *testing.T) error { return procErr(t, "kill -9 $$") }
+
 func TestRunUndecodableIsInputError(t *testing.T) {
-	d := &fakeDecoder{waitErr: errors.New("exit status 1: Invalid data found")}
+	d := &fakeDecoder{waitErr: exitErr(t)}
 	_, err := newT(&fakeEngine{}, d, false).Run(context.Background(), "x")
 	var ie *InputError
-	if !errors.As(err, &ie) || !strings.HasPrefix(ie.Msg, "could not decode audio") || !strings.Contains(ie.Msg, "Invalid data found") {
-		t.Fatalf("got %v, want InputError could not decode audio: ...", err)
+	if !errors.As(err, &ie) || ie.Msg != "could not decode audio" {
+		t.Fatalf("got %v, want InputError could not decode audio", err)
+	}
+	if !strings.Contains(err.Error(), "Invalid data found") {
+		t.Fatalf("decoder detail missing from Error(): %q", err)
+	}
+}
+
+func TestRunLateDecoderKillIsServerError(t *testing.T) {
+	d := &fakeDecoder{pcm: sine(5), waitErr: killedErr(t)}
+	e := &fakeEngine{replies: []reply{{text: "hi", tokens: oneToken()}}}
+	res, err := newT(e, d, false).Run(context.Background(), "x")
+	if err == nil {
+		t.Fatalf("got partial result %+v, want error", res)
+	}
+	var ie *InputError
+	if errors.As(err, &ie) {
+		t.Fatalf("want plain error, got InputError %v", err)
+	}
+	if len(res.Chunks) != 0 {
+		t.Fatalf("result not discarded: %+v", res)
 	}
 }
 
 func TestRunLateDecodeErrorKeepsPartialText(t *testing.T) {
-	d := &fakeDecoder{pcm: sine(5), waitErr: errors.New("exit status 1: Invalid data found")}
+	d := &fakeDecoder{pcm: sine(5), waitErr: exitErr(t)}
 	e := &fakeEngine{replies: []reply{{text: "hi", tokens: oneToken()}}}
 	tr := newT(e, d, false)
 	var logged []string

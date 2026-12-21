@@ -4,9 +4,11 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -39,15 +41,28 @@ type Result struct {
 	EmptyChunks int
 }
 
-// InputError means the input itself is unusable (HTTP 400).
-type InputError struct{ Msg string }
+// InputError means the input itself is unusable (HTTP 400). Msg is safe to
+// send to the client; Err, when set, is the detail for the log only (it may
+// hold ffmpeg's stderr, which names server paths).
+type InputError struct {
+	Msg string
+	Err error
+}
 
-func (e *InputError) Error() string { return e.Msg }
+func (e *InputError) Error() string {
+	if e.Err != nil {
+		return e.Msg + ": " + e.Err.Error()
+	}
+	return e.Msg
+}
+
+func (e *InputError) Unwrap() error { return e.Err }
 
 // Run transcribes the file at path. On any error the Result is zero. A
-// decoder that fails after producing audio (a truncated upload) is not an
-// error: the failure is logged and the text of the audio decoded so far is
-// returned.
+// decoder that exits with an error status after producing audio (a truncated
+// or corrupt upload) is not an error: the failure is logged and the text of
+// the audio decoded so far is returned. A decoder that dies any other way
+// after producing audio (killed by a signal) is an error.
 func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 	stream, err := t.Decoder.Decode(ctx, path)
 	if err != nil {
@@ -103,9 +118,11 @@ func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 	}
 	switch samples := chunker.Samples(); {
 	case samples == 0 && waitErr != nil:
-		return Result{}, &InputError{Msg: "could not decode audio: " + waitErr.Error()}
+		return Result{}, &InputError{Msg: "could not decode audio", Err: waitErr}
 	case samples == 0:
 		return Result{}, &InputError{Msg: "audio is empty"}
+	case waitErr != nil && !exitedWithStatus(waitErr):
+		return Result{}, fmt.Errorf("decoder died after %.1f s of audio: %w", float64(samples)/audio.SampleRate, waitErr)
 	case waitErr != nil:
 		logf := t.Logf
 		if logf == nil {
@@ -115,6 +132,13 @@ func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 	}
 	res.Duration = float64(chunker.Samples()) / audio.SampleRate
 	return res, nil
+}
+
+// exitedWithStatus reports whether err is a process that ran to its own exit
+// with a non-zero status, as opposed to one killed by a signal.
+func exitedWithStatus(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ProcessState != nil && ee.ProcessState.Exited()
 }
 
 // transcribe runs one chunk under its own deadline and shifts the token times

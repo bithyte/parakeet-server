@@ -91,8 +91,9 @@ status >= 500):
 | 500 | engine failure, per-chunk deadline, or the empty-result rule below (message is generic; detail goes to the log) |
 | 503 | `--max-queue` requests already waiting (with `Retry-After`), or shutting down |
 
-If the decoder fails after it has produced audio (truncated upload), the response is 200 with the partial transcript and one
-log line. No audio at all is 400.
+If ffmpeg exits with an error after it has produced audio (truncated or corrupt upload), the response is 200 with the partial
+transcript and one log line. A decoder killed mid-file is 500. No audio at all is 400 with a fixed message; ffmpeg's
+stderr goes to the log, not the client.
 
 ### `GET /health`, `GET /v1/audio/transcriptions/health`
 
@@ -125,7 +126,7 @@ half its samples are above the silence threshold. `--allow-empty` turns the chec
 empty text.
 
 Startup: flag checks (`0 < chunk_min < chunk_max`, model file exists, `ffmpeg` on `PATH`), load the model, self-test (1 s of
-generated silence through ffmpeg and the engine), then listen. Any failure: one log line, exit 1.
+generated silence through ffmpeg and the engine), then listen. Any failure: one log line, exit 1 (a flag syntax error exits 2).
 
 Shutdown: SIGTERM or SIGINT stops accepting and aborts the running call. If it returns within 5 s the model is freed; either
 way the process exits 0 and the temp dir of an in-flight request is removed. Works as PID 1.
