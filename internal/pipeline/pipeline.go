@@ -1,0 +1,134 @@
+// Package pipeline decodes an input file, splits it into chunks and runs each
+// chunk through the engine.
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"parakeet-server/internal/audio"
+	"parakeet-server/internal/engine"
+	"parakeet-server/internal/transcript"
+)
+
+// Config tunes a Transcriber. Each chunk gets BaseTimeout plus its own
+// duration to finish.
+type Config struct {
+	Chunk       audio.ChunkConfig
+	AllowEmpty  bool
+	BaseTimeout time.Duration
+}
+
+// Transcriber runs the decode, chunk, transcribe loop.
+type Transcriber struct {
+	Engine  engine.Engine
+	Decoder audio.Decoder
+	Config  Config
+}
+
+// Result is the transcript of a whole input. Duration is in seconds.
+type Result struct {
+	Duration    float64
+	Chunks      []transcript.Chunk
+	EmptyChunks int
+}
+
+// InputError means the input itself is unusable (HTTP 400).
+type InputError struct{ Msg string }
+
+func (e *InputError) Error() string { return e.Msg }
+
+// Run transcribes the file at path. On any error the Result is zero: no
+// partial text is returned.
+func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
+	stream, err := t.Decoder.Decode(ctx, path)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("decode: %w", ctx.Err())
+		}
+		return Result{}, fmt.Errorf("decode: %w", err)
+	}
+	defer stream.Close()
+
+	chunker := audio.NewChunker(stream, t.Config.Chunk)
+	var sess engine.Session // opened with the first chunk
+	defer func() {
+		if sess != nil {
+			sess.Close()
+		}
+	}()
+
+	var res Result
+	for {
+		chunk, err := chunker.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return Result{}, fmt.Errorf("decode: %w", ctx.Err())
+			}
+			return Result{}, fmt.Errorf("read audio: %w", err)
+		}
+		if sess == nil {
+			if sess, err = t.Engine.NewSession(); err != nil {
+				sess = nil
+				return Result{}, fmt.Errorf("new session: %w", err)
+			}
+		}
+		c, err := t.transcribe(ctx, sess, chunk)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(c.Tokens) == 0 && strings.TrimSpace(c.Text) == "" {
+			if !t.Config.AllowEmpty && audio.SuspiciousEmpty(chunk.PCM, t.Config.Chunk.SilenceDB) {
+				return Result{}, fmt.Errorf("chunk at %.1f s produced no text", chunk.Offset)
+			}
+			res.EmptyChunks++
+		}
+		res.Chunks = append(res.Chunks, c)
+	}
+
+	waitErr := stream.Wait()
+	if err := ctx.Err(); err != nil {
+		return Result{}, fmt.Errorf("decode: %w", err)
+	}
+	switch samples := chunker.Samples(); {
+	case samples == 0 && waitErr != nil:
+		return Result{}, &InputError{Msg: "could not decode audio: " + waitErr.Error()}
+	case samples == 0:
+		return Result{}, &InputError{Msg: "audio is empty"}
+	case waitErr != nil:
+		return Result{}, fmt.Errorf("decode: %w", waitErr)
+	}
+	res.Duration = float64(chunker.Samples()) / audio.SampleRate
+	return res, nil
+}
+
+// transcribe runs one chunk under its own deadline and shifts the token times
+// by the chunk offset.
+func (t *Transcriber) transcribe(ctx context.Context, sess engine.Session, chunk audio.Chunk) (transcript.Chunk, error) {
+	dur := float64(len(chunk.PCM)) / audio.SampleRate
+	cctx, cancel := context.WithTimeout(ctx, t.Config.BaseTimeout+time.Duration(dur*float64(time.Second)))
+	defer cancel()
+	text, tokens, err := sess.Transcribe(cctx, chunk.PCM)
+	if err != nil {
+		if ctx.Err() != nil {
+			return transcript.Chunk{}, fmt.Errorf("transcribe chunk at %.1f s: %w", chunk.Offset, ctx.Err())
+		}
+		return transcript.Chunk{}, fmt.Errorf("transcribe chunk at %.1f s: %w", chunk.Offset, err)
+	}
+	var shifted []transcript.Token
+	if len(tokens) > 0 {
+		shifted = make([]transcript.Token, len(tokens))
+		for i, tok := range tokens {
+			tok.Start += chunk.Offset
+			tok.End += chunk.Offset
+			shifted[i] = tok
+		}
+	}
+	return transcript.Chunk{Offset: chunk.Offset, Duration: dur, Text: text, Tokens: shifted}, nil
+}
