@@ -161,8 +161,12 @@ func run(args []string) int {
 		log.Printf("load model: %v", err)
 		return 1
 	}
-	log.Printf("libparakeet %s, devices %v, n_audio_ctx %d, loaded in %.2f s",
-		parakeet.Version(), parakeet.Devices(), model.AudioCtx(), time.Since(t0).Seconds())
+	gpu := "gpu=off"
+	if !cfg.NoGPU {
+		gpu = fmt.Sprintf("gpu=on device=%d", cfg.GPUDevice)
+	}
+	log.Printf("libparakeet %s, %s, devices %v, n_audio_ctx %d, loaded in %.2f s",
+		parakeet.Version(), gpu, parakeet.Devices(), model.AudioCtx(), time.Since(t0).Seconds())
 
 	tr := &pipeline.Transcriber{
 		Engine:  model,
@@ -216,7 +220,12 @@ func run(args []string) int {
 	hs.Shutdown(sctx)
 	cancel()
 	idle := srv.Shutdown(5 * time.Second)
-	// Cut connections still mid-upload; the internal server cannot interrupt body reads.
+	// Give handlers that only have their 503 left to write a moment to send
+	// it, then cut connections still mid-upload; the internal server cannot
+	// interrupt body reads.
+	sctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	hs.Shutdown(sctx)
+	cancel()
 	hs.Close()
 	if idle {
 		model.Close()

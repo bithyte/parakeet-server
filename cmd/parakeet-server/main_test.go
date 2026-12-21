@@ -44,11 +44,11 @@ func TestConfigDefaults(t *testing.T) {
 }
 
 func TestConfigSingleDashToo(t *testing.T) {
-	c, err := parseConfig([]string{"-port", "9000", "-model", "m", "-no-gpu", "-chunk-max=50", "-chunk-min", "25"}, okLook, okStat)
+	c, err := parseConfig([]string{"-port", "9000", "-model", "m", "-no-gpu", "-chunk-max=80", "-chunk-min", "40"}, okLook, okStat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 9000 || !c.NoGPU || c.ChunkMax != 50 || c.ChunkMin != 25 {
+	if c.Port != 9000 || !c.NoGPU || c.ChunkMax != 80 || c.ChunkMin != 40 {
 		t.Errorf("%+v", c)
 	}
 }

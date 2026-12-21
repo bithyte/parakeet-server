@@ -16,6 +16,7 @@ test:
 	CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...
 
 integration: build
+	@if [ -z "$(PARAKEET_MODEL)" ]; then echo "set PARAKEET_MODEL"; exit 1; fi
 	PARAKEET_BIN=$(CURDIR)/bin/parakeet-server PARAKEET_MODEL=$(PARAKEET_MODEL) PARAKEET_JFK=$(PARAKEET_JFK) \
 		go test -count=1 -timeout 30m -v ./integration
 
