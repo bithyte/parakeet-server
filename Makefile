@@ -1,4 +1,14 @@
-.PHONY: test fmt
+.PHONY: build test fmt
+
+WHISPER_CPP_DIR ?= $(HOME)/opt/whisper.cpp
+LIBDIR ?= $(WHISPER_CPP_DIR)/build/bin
+RPATH ?= $(LIBDIR)
+
+export CGO_CFLAGS = -I$(WHISPER_CPP_DIR)/include -I$(WHISPER_CPP_DIR)/ggml/include
+export CGO_LDFLAGS = -L$(LIBDIR) -lparakeet -lggml -lggml-base -Wl,-rpath,$(RPATH)
+
+build:
+	go build -o bin/parakeet-server ./cmd/parakeet-server
 
 test:
 	CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...
