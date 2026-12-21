@@ -15,10 +15,16 @@ type Silence struct {
 	Open       bool
 }
 
+// amplitudeThreshold converts a level in dBFS to a linear amplitude. A sample
+// x counts as quiet when |x| <= threshold.
+func amplitudeThreshold(db float64) float32 {
+	return float32(math.Pow(10, db/20))
+}
+
 // DetectSilences returns the runs of samples at or below silenceDB (dBFS)
 // that last at least minSeconds.
 func DetectSilences(pcm []float32, silenceDB, minSeconds float64) []Silence {
-	thr := float32(math.Pow(10, silenceDB/20))
+	thr := amplitudeThreshold(silenceDB)
 	var out []Silence
 	run := -1 // index where the current quiet run began, or -1
 	flush := func(end int) {
