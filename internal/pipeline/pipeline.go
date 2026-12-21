@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"strings"
 	"time"
 
@@ -27,6 +28,8 @@ type Transcriber struct {
 	Engine  engine.Engine
 	Decoder audio.Decoder
 	Config  Config
+	// Logf logs a decoder failure that is tolerated. Nil means log.Printf.
+	Logf func(format string, args ...any)
 }
 
 // Result is the transcript of a whole input. Duration is in seconds.
@@ -41,8 +44,10 @@ type InputError struct{ Msg string }
 
 func (e *InputError) Error() string { return e.Msg }
 
-// Run transcribes the file at path. On any error the Result is zero: no
-// partial text is returned.
+// Run transcribes the file at path. On any error the Result is zero. A
+// decoder that fails after producing audio (a truncated upload) is not an
+// error: the failure is logged and the text of the audio decoded so far is
+// returned.
 func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 	stream, err := t.Decoder.Decode(ctx, path)
 	if err != nil {
@@ -102,7 +107,11 @@ func (t *Transcriber) Run(ctx context.Context, path string) (Result, error) {
 	case samples == 0:
 		return Result{}, &InputError{Msg: "audio is empty"}
 	case waitErr != nil:
-		return Result{}, fmt.Errorf("decode: %w", waitErr)
+		logf := t.Logf
+		if logf == nil {
+			logf = log.Printf
+		}
+		logf("decoder failed after %.1f s of audio, keeping it: %v", float64(samples)/audio.SampleRate, waitErr)
 	}
 	res.Duration = float64(chunker.Samples()) / audio.SampleRate
 	return res, nil

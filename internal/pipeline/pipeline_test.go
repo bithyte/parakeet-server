@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strings"
@@ -208,16 +209,24 @@ func TestRunUndecodableIsInputError(t *testing.T) {
 	}
 }
 
-func TestRunLateDecodeErrorIs500(t *testing.T) {
-	d := &fakeDecoder{pcm: sine(5), waitErr: errors.New("exit status 1")}
+func TestRunLateDecodeErrorKeepsPartialText(t *testing.T) {
+	d := &fakeDecoder{pcm: sine(5), waitErr: errors.New("exit status 1: Invalid data found")}
 	e := &fakeEngine{replies: []reply{{text: "hi", tokens: oneToken()}}}
-	res, err := newT(e, d, false).Run(context.Background(), "x")
-	var ie *InputError
-	if err == nil || errors.As(err, &ie) {
-		t.Fatalf("got %v, want plain error", err)
+	tr := newT(e, d, false)
+	var logged []string
+	tr.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	res, err := tr.Run(context.Background(), "x")
+	if err != nil {
+		t.Fatalf("got %v, want partial result", err)
 	}
-	if len(res.Chunks) != 0 || res.Duration != 0 {
-		t.Fatalf("result not discarded: %+v", res)
+	if got := transcript.Text(res.Chunks); got != "hi" {
+		t.Fatalf("text %q, want hi", got)
+	}
+	if res.Duration != 5 {
+		t.Fatalf("duration %v, want 5", res.Duration)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "Invalid data found") || strings.Contains(logged[0], "hi") {
+		t.Fatalf("want one log line with the decoder error and no text, got %q", logged)
 	}
 }
 
