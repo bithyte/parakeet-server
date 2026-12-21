@@ -1,8 +1,10 @@
-.PHONY: build test fmt
+.PHONY: build test integration fmt
 
 WHISPER_CPP_DIR ?= $(HOME)/opt/whisper.cpp
 LIBDIR ?= $(WHISPER_CPP_DIR)/build/bin
 RPATH ?= $(LIBDIR)
+PARAKEET_MODEL ?=
+PARAKEET_JFK ?= $(WHISPER_CPP_DIR)/samples/jfk.wav
 
 export CGO_CFLAGS = -I$(WHISPER_CPP_DIR)/include -I$(WHISPER_CPP_DIR)/ggml/include
 export CGO_LDFLAGS = -L$(LIBDIR) -lparakeet -lggml -lggml-base -Wl,-rpath,$(RPATH)
@@ -12,6 +14,10 @@ build:
 
 test:
 	CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...
+
+integration: build
+	PARAKEET_BIN=$(CURDIR)/bin/parakeet-server PARAKEET_MODEL=$(PARAKEET_MODEL) PARAKEET_JFK=$(PARAKEET_JFK) \
+		go test -count=1 -timeout 30m -v ./integration
 
 fmt:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "$$out"; exit 1; fi
