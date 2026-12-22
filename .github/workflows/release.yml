@@ -187,7 +187,8 @@ jobs:
           EOF
           echo "CUDA_PATH=$(cygpath -w "$PWD/cuda")" >> "$GITHUB_ENV"
           cygpath -w "$PWD/cuda/bin" >> "$GITHUB_PATH"
-      # The CUDA kernels take most of the job.
+      # The CUDA kernels take most of the job, even without the flash attention
+      # ones (GGML_CUDA_FA=OFF below), which parakeet.cpp doesn't use.
       - name: Restore cached whisper.cpp DLLs
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -204,7 +205,7 @@ jobs:
           cmake -S whisper.cpp -B whisper.cpp\build -G Ninja ^
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON ^
-            -DGGML_CUDA=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON ^
+            -DGGML_CUDA=ON -DGGML_CUDA_FA=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON ^
             -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF ^
             -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_TESTS=OFF ^
             -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_IS_DEV=OFF || exit /b 1
