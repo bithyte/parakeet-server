@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -30,13 +31,35 @@ type Stream interface {
 // from PATH.
 type FFmpeg struct{ Path string }
 
+// Check runs "ffmpeg -version", which fails when the binary is there but can't
+// start, a missing shared library for example. The error has the first line of
+// stderr, where the dynamic loader names the library.
+func (f FFmpeg) Check(ctx context.Context) error {
+	bin := f.bin()
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "-version")
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	reason, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n")
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return fmt.Errorf("%s doesn't run: %w: %s", bin, err, reason)
+	}
+	return fmt.Errorf("%s doesn't run: %w", bin, err)
+}
+
+func (f FFmpeg) bin() string {
+	if f.Path == "" {
+		return "ffmpeg"
+	}
+	return f.Path
+}
+
 // Decode starts ffmpeg on path. The subprocess is killed when ctx is done.
 func (f FFmpeg) Decode(ctx context.Context, path string) (Stream, error) {
-	bin := f.Path
-	if bin == "" {
-		bin = "ffmpeg"
-	}
-	cmd := exec.CommandContext(ctx, bin,
+	cmd := exec.CommandContext(ctx, f.bin(),
 		"-nostdin", "-hide_banner", "-loglevel", "error",
 		"-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-")
 	cmd.Stdin = nil // /dev/null, never the parent's stdin

@@ -125,8 +125,9 @@ than half its 25 ms frames have an RMS above the silence threshold. A suspicious
 moved 0.5 s later (the skipped 0.5 s is lost); if that also has no words it is a 500. `--allow-empty` keeps the empty chunk
 instead of failing. Long digital silence is a 200 with empty text.
 
-Startup: flag checks (`0 < chunk_min < chunk_max`, model file exists, `ffmpeg` on `PATH`), load the model, self-test (1 s of
-generated silence through ffmpeg and the engine), then listen. Any failure: one log line, exit 1 (a flag syntax error exits 2).
+Startup: flag checks (`0 < chunk_min < chunk_max`, model file exists, `ffmpeg` on `PATH`), `ffmpeg -version` runs, load
+the model, self-test (1 s of generated silence through ffmpeg and the engine), then listen. Any failure: one log line, exit 1
+(a flag syntax error exits 2).
 
 Shutdown: SIGTERM or SIGINT stops accepting and aborts the running call. If it returns within 5 s the model is freed; either
 way the process exits 0 and the temp dir of an in-flight request is removed. Works as PID 1.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -158,6 +159,35 @@ func TestDecodeMissingBinary(t *testing.T) {
 	_, err := FFmpeg{Path: "/nonexistent/ffmpeg"}.Decode(context.Background(), "x.wav")
 	if err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestCheckWorkingFFmpeg(t *testing.T) {
+	needFFmpeg(t)
+	if err := (FFmpeg{}).Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The test binary stands in for a broken ffmpeg: it doesn't know -version, so
+// it exits 2 with the reason on the first stderr line and its usage after it.
+func TestCheckBrokenFFmpeg(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = FFmpeg{Path: exe}.Check(context.Background())
+	if err == nil {
+		t.Fatal("want error")
+	}
+	msg := err.Error()
+	for _, want := range []string{exe, "exit status 2", "flag provided but not defined: -version"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q lacks %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "\n") {
+		t.Errorf("error is more than one line: %q", msg)
 	}
 }
 

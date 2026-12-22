@@ -32,6 +32,10 @@ const serverVersion = "0.1.0"
 // baseTimeout is added to each chunk's own duration to get its deadline.
 const baseTimeout = 120 * time.Second
 
+// ffmpegCheckTimeout is generous because a first start can be slow, with a
+// cold disk or a virus scanner in the way.
+const ffmpegCheckTimeout = 30 * time.Second
+
 type config struct {
 	Host        string
 	Port        int
@@ -153,6 +157,16 @@ func run(args []string) int {
 		return 0
 	}
 
+	// Loading the model takes seconds, so find out about a broken ffmpeg first.
+	decoder := audio.FFmpeg{Path: cfg.FFmpegPath}
+	ctx, cancel := context.WithTimeout(context.Background(), ffmpegCheckTimeout)
+	err = decoder.Check(ctx)
+	cancel()
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+
 	// ggml's threads spin while they wait for each other, so with more threads
 	// than CPUs a chunk that takes a second can take minutes.
 	if n := runtime.NumCPU(); cfg.Threads > n {
@@ -177,7 +191,7 @@ func run(args []string) int {
 
 	tr := &pipeline.Transcriber{
 		Engine:  model,
-		Decoder: audio.FFmpeg{Path: cfg.FFmpegPath},
+		Decoder: decoder,
 		Config: pipeline.Config{
 			Chunk: audio.ChunkConfig{
 				ChunkMin: cfg.ChunkMin, ChunkMax: cfg.ChunkMax,

@@ -105,9 +105,9 @@ Go's `flag` package accepts `-port` and `--port` alike.
 
 Uploads sit on disk under `--tmp-dir` while they're processed, so the worst case there is `(max-queue + 1) * max-upload-mb`.
 
-Startup checks the flags, finds `ffmpeg`, loads the model and runs a self-test (1 s of silence through the whole path)
-before it listens. Any failure logs one line and exits 1 (a flag syntax error exits 2). SIGTERM or SIGINT stops accepting, aborts the running
-transcription and exits (works as PID 1).
+Startup checks the flags, checks that `ffmpeg` runs, loads the model and runs a self-test (1 s of silence through the
+whole path) before it listens. Any failure logs one line and exits 1 (a flag syntax error exits 2). SIGTERM or SIGINT stops
+accepting, aborts the running transcription and exits (works as PID 1).
 
 Windows has no SIGTERM. Stop the server with Ctrl+C, or from another program by starting it in its own process group and
 sending `CTRL_BREAK_EVENT`. `TerminateProcess` (what most "kill" calls do there) skips the cleanup, so uploads being
