@@ -89,7 +89,7 @@ Go's `flag` package accepts `-port` and `--port` alike.
 | `--host` | `127.0.0.1` | address to bind |
 | `--port` | required | port to listen on |
 | `--model` | required | path to the ggml Parakeet model |
-| `--threads` | 8 | CPU threads |
+| `--threads` | 8 | CPU threads, at most one per CPU |
 | `--no-gpu` | off | run on the CPU only |
 | `--gpu-device` | 0 | GPU device index |
 | `--chunk-max` | 50 | longest chunk in seconds |

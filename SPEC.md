@@ -147,7 +147,7 @@ Flags (the standard `flag` package; `-port` and `--port` both work):
 | `--host` | `127.0.0.1` |
 | `--port` | required |
 | `--model` | required |
-| `--threads` | 8 |
+| `--threads` | 8, at most one per CPU |
 | `--no-gpu` / `--gpu-device` | GPU on / device 0 |
 | `--chunk-max` / `--chunk-min` | 50 / 25 s |
 | `--silence-db` / `--silence-s` | -35 dB / 0.3 s |

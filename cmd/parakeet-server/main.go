@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -150,6 +151,13 @@ func run(args []string) int {
 	if cfg.Version {
 		fmt.Printf("parakeet-server %s (libparakeet %s)\n", serverVersion, parakeet.Version())
 		return 0
+	}
+
+	// ggml's threads spin while they wait for each other, so with more threads
+	// than CPUs a chunk that takes a second can take minutes.
+	if n := runtime.NumCPU(); cfg.Threads > n {
+		log.Printf("using %d threads instead of %d, one per CPU", n, cfg.Threads)
+		cfg.Threads = n
 	}
 
 	t0 := time.Now()
