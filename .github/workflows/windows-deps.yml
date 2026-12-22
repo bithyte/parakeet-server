@@ -1,0 +1,86 @@
+# Compiles whisper.cpp with CUDA for Windows and publishes the DLLs as a
+# prerelease that release.yml downloads. Run it by hand after changing
+# WHISPER_CPP_TAG in the Dockerfile, then put the hash it prints into
+# scripts/windows-deps.sha256. To redo a version with other flags, delete its
+# deps-whisper-* release and tag first.
+name: windows-deps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ZIP: whisper-dlls-windows-x64-cuda12.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch whisper.cpp
+        run: |
+          tag=$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "DEPS=deps-whisper-$tag-cuda12" >> "$GITHUB_ENV"
+          if gh release view "deps-whisper-$tag-cuda12" > /dev/null 2>&1; then
+            echo "::error::deps-whisper-$tag-cuda12 already exists"
+            exit 1
+          fi
+          git clone --depth 1 --branch "$tag" https://github.com/ggml-org/whisper.cpp whisper.cpp
+      # Hashes are from redistrib_12.4.1.json on the same server.
+      - name: Fetch the CUDA 12.4 toolkit
+        run: |
+          mkdir cuda cuda-zips
+          while read -r sha path; do
+            f=cuda-zips/${path##*/}
+            curl -fsSL --retry 3 -o "$f" "https://developer.download.nvidia.com/compute/cuda/redist/$path"
+            echo "$sha  $f" | sha256sum -c
+            7z x -y -ocuda-zips "$f" > /dev/null
+            cp -r "${f%.zip}"/. cuda/
+          done <<'EOF'
+          6a1c32e68ee1a95ca17334691ff9ad1ffe7f352c24a083d55e4c96b8063b2bcb cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.4.127-archive.zip
+          3b14cf8dd9dda4a3b1a9682270d46eef775f018e17650187a8a448a06111f2b8 cuda_nvcc/windows-x86_64/cuda_nvcc-windows-x86_64-12.4.131-archive.zip
+          f140545e06d0d10780c1382a577db2e2c242db7a2d94970f0e6026b2d01aeb1b cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-12.4.127-archive.zip
+          698140f12da055a3709eee2e022fcfe7bc8edf31f30115e3f7a5c877a9491de5 libcublas/windows-x86_64/libcublas-windows-x86_64-12.4.5.8-archive.zip
+          95b7f96bdb2701d764d969cdadfbc439b4ab995d0a3695682da5284e14f66d21 cuda_nvtx/windows-x86_64/cuda_nvtx-windows-x86_64-12.4.127-archive.zip
+          8c0c81125d2f0ef6f42bc46723f2c5565863731cf3a3de3ea3e738ea2d7a938f cuda_profiler_api/windows-x86_64/cuda_profiler_api-windows-x86_64-12.4.127-archive.zip
+          908742d8f3c6fdd6d1d6316a7b919b5c506474f9551f491aa7335cb4f50bffbd cuda_cccl/windows-x86_64/cuda_cccl-windows-x86_64-12.4.127-archive.zip
+          EOF
+          echo "CUDA_PATH=$(cygpath -w "$PWD/cuda")" >> "$GITHUB_ENV"
+          cygpath -w "$PWD/cuda/bin" >> "$GITHUB_PATH"
+      # Without the flash attention kernels (GGML_CUDA_FA=OFF), which
+      # parakeet.cpp doesn't use and which take longer than all the others.
+      - name: Build whisper.cpp
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S whisper.cpp -B whisper.cpp\build -G Ninja ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON ^
+            -DGGML_CUDA=ON -DGGML_CUDA_FA=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON ^
+            -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF ^
+            -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_TESTS=OFF ^
+            -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_IS_DEV=OFF || exit /b 1
+          cmake --build whisper.cpp\build || exit /b 1
+          mkdir dlls
+          for %%f in (parakeet ggml ggml-base ggml-cuda) do copy "whisper.cpp\build\bin\%%f.dll" dlls\ || exit /b 1
+          copy whisper.cpp\build\bin\ggml-cpu-*.dll dlls\ || exit /b 1
+          for %%f in (msvcp140 vcruntime140 vcruntime140_1) do copy "%VCToolsRedistDir%x64\Microsoft.VC143.CRT\%%f.dll" dlls\ || exit /b 1
+          copy cuda\bin\cudart64_12.dll dlls\ || exit /b 1
+          copy cuda\bin\cublas64_12.dll dlls\ || exit /b 1
+          copy cuda\bin\cublasLt64_12.dll dlls\ || exit /b 1
+          copy cuda\LICENSE dlls\LICENSE-CUDA || exit /b 1
+      - name: Publish
+        run: |
+          (cd dlls && 7z a -tzip -mx=5 "../$ZIP" . > /dev/null)
+          sha256sum "$ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release create "$DEPS" "$ZIP" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "whisper.cpp $TAG DLLs for the Windows build" \
+            --notes "Build input for the release workflow, not a parakeet-server release. whisper.cpp $TAG compiled with CUDA 12.4, plus the CUDA and MSVC runtime DLLs."

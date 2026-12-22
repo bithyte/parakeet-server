@@ -233,7 +233,11 @@ contain transcript text or upload filenames.
 Set `serverVersion` in `cmd/parakeet-server/main.go`, then push a matching `v*` tag. `.github/workflows/release.yml` builds
 the four archives, runs part of the integration suite against each one unpacked, and creates a draft release. The runners
 have no NVIDIA GPU, so CUDA is only checked for loading and falling back to the CPU: try the Windows archive on a real
-machine before publishing the draft. whisper.cpp's version comes from `WHISPER_CPP_TAG` in the Dockerfile.
+machine before publishing the draft.
+
+whisper.cpp's version comes from `WHISPER_CPP_TAG` in the Dockerfile. Its CUDA kernels take about 45 minutes to compile, so
+the Windows DLLs are built once per version by the `windows-deps` workflow and kept in a `deps-whisper-*` prerelease. After
+changing the tag, run that workflow by hand and put the hash it prints into `scripts/windows-deps.sha256`.
 
 `scripts/build-whisper.sh` and `scripts/package.sh` do the same on your own machine for Linux and macOS.
 
