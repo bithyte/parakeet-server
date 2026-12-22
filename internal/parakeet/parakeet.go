@@ -74,6 +74,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -112,8 +113,23 @@ type Model struct {
 
 var loadBackends sync.Once
 
+// backends loads backend modules (GGML_BACKEND_DL builds, which the release
+// archives use) from the executable's directory only. ggml_backend_load_all
+// would also load any matching library it finds in the working directory.
 func backends() {
-	loadBackends.Do(func() { C.ggml_backend_load_all() })
+	loadBackends.Do(func() {
+		exe, err := os.Executable()
+		if err == nil {
+			exe, err = filepath.EvalSymlinks(exe)
+		}
+		if err != nil {
+			log.Printf("find executable: %v; ggml backend modules not loaded", err)
+			return
+		}
+		dir := C.CString(filepath.Dir(exe))
+		defer C.free(unsafe.Pointer(dir))
+		C.ggml_backend_load_all_from_path(dir)
+	})
 }
 
 // Load installs the log callback, loads the ggml backends and loads the

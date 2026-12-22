@@ -1,0 +1,2 @@
+# Bash scripts and golden files break with CRLF on a Windows checkout.
+* text=auto eol=lf

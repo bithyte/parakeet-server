@@ -1,0 +1,229 @@
+# Builds the release archives. A v* tag also makes a draft release with them
+# and SHA256SUMS; pull requests that touch the build only get the artifacts.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .gitattributes
+      - .github/workflows/release.yml
+      - scripts/build-whisper.sh
+      - scripts/package.sh
+      - scripts/windows-deps.sha256
+      - internal/parakeet/**
+      - integration/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.27'
+  GOFLAGS: -buildvcs=false
+  MODEL_URL: https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+  MODEL_SHA256: 4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
+  # The integration tests that finish quickly on a small CPU runner.
+  SMOKE_TESTS: Startup|Formats|Word|Tiny|Logs|SIGTERM|Truncated
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Check that the tag matches serverVersion
+        if: github.ref_type == 'tag'
+        run: grep -qxF "const serverVersion = \"${GITHUB_REF_NAME#v}\"" cmd/parakeet-server/main.go
+      - run: CGO_ENABLED=0 go vet ./...
+      - run: CGO_ENABLED=0 go test ./...
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x64-vulkan, linux-x64-cpu]
+    runs-on: ubuntu-24.04
+    # 22.04 sets the oldest glibc the archives run on.
+    container: ubuntu:22.04@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+      VULKAN_SDK_VERSION: 1.4.363.1
+      VULKAN_SDK_SHA256: b7867d8ca658563813af666f34b93db87f1b1c7d9d69d97e924c210c7ba33eb8
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl ffmpeg git xz-utils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      # 22.04 has no glslc, and its Vulkan headers are too old for ggml.
+      - name: Install the Vulkan SDK
+        if: matrix.target == 'linux-x64-vulkan'
+        run: |
+          curl -fsSL --retry 3 -o /tmp/sdk.tar.xz "https://sdk.lunarg.com/sdk/download/$VULKAN_SDK_VERSION/linux/vulkansdk-linux-x86_64-$VULKAN_SDK_VERSION.tar.xz"
+          echo "$VULKAN_SDK_SHA256  /tmp/sdk.tar.xz" | sha256sum -c
+          mkdir /opt/vulkan && tar -C /opt/vulkan -xJf /tmp/sdk.tar.xz
+          sdk=/opt/vulkan/$VULKAN_SDK_VERSION/x86_64
+          echo "VULKAN_SDK=$sdk" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$sdk:$sdk/lib/VulkanLoader" >> "$GITHUB_ENV"
+          echo "$sdk/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          export WHISPER_CPP_DIR=/opt/whisper.cpp
+          tag=$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)
+          git clone --depth 1 --branch "$tag" https://github.com/ggml-org/whisper.cpp "$WHISPER_CPP_DIR"
+          scripts/build-whisper.sh "$TARGET"
+          scripts/package.sh "$TARGET"
+      - name: Test the unpacked archive
+        run: |
+          mv /opt/whisper.cpp/build /opt/whisper.cpp/build.moved
+          mkdir "/tmp/un packed" && tar -C "/tmp/un packed" -xzf dist/*.tar.gz
+          curl -fsSL --retry 3 -o /tmp/model.bin "$MODEL_URL"
+          echo "$MODEL_SHA256  /tmp/model.bin" | sha256sum -c
+          PARAKEET_BIN=$(ls "/tmp/un packed"/*/parakeet-server) PARAKEET_MODEL=/tmp/model.bin \
+            PARAKEET_JFK=/opt/whisper.cpp/samples/jfk.wav \
+            go test -count=1 -timeout 15m -v -run "$SMOKE_TESTS" ./integration
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TARGET: darwin-arm64-metal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Build
+        run: |
+          export WHISPER_CPP_DIR=$RUNNER_TEMP/whisper.cpp
+          tag=$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)
+          git clone --depth 1 --branch "$tag" https://github.com/ggml-org/whisper.cpp "$WHISPER_CPP_DIR"
+          scripts/build-whisper.sh "$TARGET"
+          scripts/package.sh "$TARGET"
+      - name: Unpack the archive and fetch the model
+        run: |
+          brew install ffmpeg
+          mv "$RUNNER_TEMP/whisper.cpp/build" "$RUNNER_TEMP/whisper.cpp/build.moved"
+          mkdir "$RUNNER_TEMP/un packed" && tar -C "$RUNNER_TEMP/un packed" -xzf dist/*.tar.gz
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/model.bin" "$MODEL_URL"
+          echo "$MODEL_SHA256  $RUNNER_TEMP/model.bin" | shasum -a 256 -c
+          {
+            echo "PARAKEET_BIN=$(ls "$RUNNER_TEMP/un packed"/*/parakeet-server)"
+            echo "PARAKEET_MODEL=$RUNNER_TEMP/model.bin"
+            echo "PARAKEET_JFK=$RUNNER_TEMP/whisper.cpp/samples/jfk.wav"
+          } >> "$GITHUB_ENV"
+      - name: Test on the CPU
+        run: PARAKEET_ARGS=--no-gpu go test -count=1 -timeout 15m -v -run "$SMOKE_TESTS" ./integration
+      # The runner is a VM with a paravirtual GPU, so a failure here doesn't
+      # have to mean a real Mac fails.
+      - name: Test on Metal
+        continue-on-error: true
+        run: go test -count=1 -timeout 15m -v -run "$SMOKE_TESTS" ./integration
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  # nvcc only works with MSVC and cgo only with MinGW, so whisper.cpp is built
+  # with the first (in windows-deps.yml) and the server with the second. They
+  # meet at a C API.
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      TARGET: windows-x64-cuda12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Fetch whisper.cpp
+        run: |
+          tag=$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)
+          git clone --depth 1 --branch "$tag" https://github.com/ggml-org/whisper.cpp whisper.cpp
+      # Compiling the CUDA kernels takes 45 minutes, so windows-deps.yml does it
+      # once per whisper.cpp version and keeps the DLLs in a prerelease.
+      - name: Fetch the compiled whisper.cpp DLLs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deps=deps-whisper-$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)-cuda12
+          gh release download "$deps" --repo "$GITHUB_REPOSITORY" --pattern whisper-dlls-windows-x64-cuda12.zip || {
+            echo "::error::no $deps release; run the windows-deps workflow and update scripts/windows-deps.sha256"
+            exit 1
+          }
+          sha256sum -c scripts/windows-deps.sha256
+          7z x -odlls whisper-dlls-windows-x64-cuda12.zip > /dev/null
+      - name: Package
+        run: |
+          root=$(cygpath -m "$PWD")
+          WHISPER_CPP_DIR=$root/whisper.cpp LIBDIR=$root/dlls scripts/package.sh "$TARGET"
+      # There's no NVIDIA GPU or driver here: this covers the CPU fallback.
+      # CUDA itself has to be tried on a real machine before publishing.
+      - name: Test the unpacked archive
+        run: |
+          choco install ffmpeg -y --no-progress
+          mv dlls dlls.moved
+          tmp=$(cygpath -m "$RUNNER_TEMP")
+          7z x "-o$tmp/un packed" dist/*.zip > /dev/null
+          curl -fsSL --retry 3 -o "$tmp/model.bin" "$MODEL_URL"
+          echo "$MODEL_SHA256  $tmp/model.bin" | sha256sum -c
+          PARAKEET_BIN=$(ls "$tmp/un packed"/*/parakeet-server.exe) PARAKEET_MODEL=$tmp/model.bin \
+            PARAKEET_JFK=$(cygpath -m "$PWD")/whisper.cpp/samples/jfk.wav \
+            go test -count=1 -timeout 15m -v -run "$SMOKE_TESTS" ./integration
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/*.zip
+          archive: false
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          files=(parakeet-server-*)
+          [ ${#files[@]} -eq 4 ] || { ls -l; exit 1; }
+          sha256sum "${files[@]}" | tee SHA256SUMS
+          # Keep the deps-* prereleases out of the "changes since" lookup.
+          prev=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases -L 1 --json tagName --jq '.[0].tagName // ""')
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
+            ${prev:+--notes-start-tag "$prev"} "${files[@]}" SHA256SUMS

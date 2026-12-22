@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -182,6 +181,7 @@ func launch(tmpDir string, args ...string) (*server, int, error) {
 		done:   make(chan struct{}),
 	}
 	s.cmd.Stderr = s.stderr
+	prepareStop(s.cmd)
 	if err := s.cmd.Start(); err != nil {
 		return nil, 0, err
 	}
@@ -242,7 +242,11 @@ func (s *server) exitCode(timeout time.Duration) (int, error) {
 	return -1, s.err
 }
 
-func startArgs() []string { return []string{"--model", modelPath} }
+// startArgs are the flags every server gets. PARAKEET_ARGS adds more, split at
+// spaces (the release workflow passes --no-gpu that way).
+func startArgs() []string {
+	return append([]string{"--model", modelPath}, strings.Fields(os.Getenv("PARAKEET_ARGS"))...)
+}
 
 // startServer starts a dedicated server for t, killed in t.Cleanup.
 func startServer(t *testing.T) *server {
@@ -542,10 +546,12 @@ func TestAbortThenServe(t *testing.T) {
 	}
 }
 
+// The two SIGTERM tests send Ctrl+Break on Windows, see askToStop.
+
 func TestSIGTERMIdle(t *testing.T) {
 	requireEnv(t)
 	s := startServer(t)
-	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := askToStop(s.cmd); err != nil {
 		t.Fatal(err)
 	}
 	code, err := s.exitCode(5 * time.Second)
@@ -575,7 +581,7 @@ func TestSIGTERMBusy(t *testing.T) {
 	}()
 	waitStored(t, s, long)
 
-	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := askToStop(s.cmd); err != nil {
 		t.Fatal(err)
 	}
 	code, err := s.exitCode(15 * time.Second)
