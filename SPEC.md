@@ -50,7 +50,7 @@ file peaks at 1.4 GB on Vulkan and 1.2 GB on CPU (`docs/measurements.md`).
 - `/v1/audio/translations`, diarization.
 - Decoding audio in-process. `ffmpeg` stays an external binary.
 - Punctuation or casing repair where chunks are joined.
-- Registry publishing, CI, release automation. CUDA, Metal and Windows builds.
+- Registry publishing.
 
 ## API
 
@@ -160,6 +160,8 @@ Flags (the standard `flag` package; `-port` and `--port` both work):
 
 There's no `parakeet-cli` process. `ffmpeg` is taken from `PATH`. The ggml libs are found
 through the binary's rpath (`make build` sets it from `WHISPER_CPP_DIR`; the image uses `$ORIGIN/../lib`).
+Release archives keep the libs next to the binary (`$ORIGIN`, `@loader_path`, or the Windows DLL search), and their Linux and
+Windows ggml backends are modules loaded from that directory only.
 
 The 50 / 25 chunk defaults come from measurement (`docs/measurements.md`). Compared with 120 / 60, on a 30 min file 50 / 25
 had a 29 to 32 percent lower peak, was faster, and kept more words.

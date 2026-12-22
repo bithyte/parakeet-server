@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -220,7 +221,31 @@ func procErr(t *testing.T, script string) error {
 func exitErr(t *testing.T) error { return procErr(t, "exit 1") }
 
 // killedErr is a decoder killed by SIGKILL.
-func killedErr(t *testing.T) error { return procErr(t, "kill -9 $$") }
+func killedErr(t *testing.T) error {
+	if runtime.GOOS == "windows" {
+		t.Skip("no signals on Windows")
+	}
+	return procErr(t, "kill -9 $$")
+}
+
+func TestCrashStatus(t *testing.T) {
+	for code, want := range map[int]bool{
+		0: false, 1: false, 255: false,
+		-1:          false, // signal on Unix, handled by Exited
+		-2:          false, // ffmpeg's AVERROR(ENOENT)
+		-1094995529: false, // ffmpeg's AVERROR_INVALIDDATA
+		-1073741819: true,  // 0xC0000005, access violation
+		-1073740791: true,  // 0xC0000409, stack buffer overrun
+	} {
+		if got := crashStatus(code); got != want {
+			t.Errorf("crashStatus(%d) = %v, want %v", code, got, want)
+		}
+		// os.ProcessState reports the unsigned value on 64-bit Windows.
+		if got := crashStatus(int(uint32(code))); got != want {
+			t.Errorf("crashStatus(%#x) = %v, want %v", uint32(code), got, want)
+		}
+	}
+}
 
 func TestRunUndecodableIsInputError(t *testing.T) {
 	d := &fakeDecoder{waitErr: exitErr(t)}

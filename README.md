@@ -5,9 +5,29 @@ llama-swap, the OpenAI SDKs and plain curl scripts can use Parakeet without chan
 whisper.cpp's `libparakeet` in-process (the model stays loaded between requests) and shells out to `ffmpeg` to decode
 uploads. Long input is cut at silences into chunks, so memory stays bounded however long the recording is.
 
-Go standard library only, no third-party modules. Linux, Vulkan or CPU backends.
+Go standard library only, no third-party modules. Prebuilt for Linux (Vulkan or CPU), macOS (Metal) and Windows (CUDA).
+
+## Install
+
+[Releases](https://github.com/bithyte/parakeet-server/releases) have an archive per target and a `SHA256SUMS` file:
+
+| archive | backend | needs, besides `ffmpeg` on `PATH` |
+|---|---|---|
+| `parakeet-server-v*-linux-x64-vulkan.tar.gz` | Vulkan | glibc 2.34, libstdc++ (GCC 11), `libvulkan.so.1` and a Vulkan driver |
+| `parakeet-server-v*-linux-x64-cpu.tar.gz` | CPU | glibc 2.34, libstdc++ (GCC 11) |
+| `parakeet-server-v*-darwin-arm64-metal.tar.gz` | Metal | macOS 14, Apple silicon |
+| `parakeet-server-v*-windows-x64-cuda12.zip` | CUDA 12 | an NVIDIA driver that supports CUDA 12 (the CUDA and MSVC runtime DLLs are in the archive, which makes it large) |
+
+Each unpacks to one directory with the binary and its libraries side by side. Move that directory anywhere, but keep the
+files together. Models are a separate download, see [Build](#build).
+
+If the GPU driver or loader is missing, the Linux and Windows builds still start and run on the CPU. The startup log lists
+the devices found. The macOS binaries aren't notarized: a browser download gets quarantined, and
+`xattr -dr com.apple.quarantine <dir>` clears that. Downloads with curl aren't affected.
 
 ## Build
+
+These steps are for Linux.
 
 You need Go, gcc, `ffmpeg` on `PATH` at runtime, and a whisper.cpp checkout built with shared libraries (tag v1.9.6 is what
 the image uses; `include/parakeet.h` is identical in v1.9.5):
@@ -78,7 +98,7 @@ Go's `flag` package accepts `-port` and `--port` alike.
 | `--silence-s` | 0.3 | minimum silence length in seconds |
 | `--max-upload-mb` | 200 | upload size limit in MiB (whole HTTP body, multipart overhead included) |
 | `--max-queue` | 4 | requests allowed to wait before 503 |
-| `--tmp-dir` | `/tmp` (system temp dir) | directory for uploaded files |
+| `--tmp-dir` | system temp dir (`/tmp` on Linux) | directory for uploaded files |
 | `--allow-empty` | off | accept empty transcripts for non-silent audio |
 | `--verbose` | off | log library output |
 | `--version` | | print versions and exit |
@@ -88,6 +108,10 @@ Uploads sit on disk under `--tmp-dir` while they're processed, so the worst case
 Startup checks the flags, finds `ffmpeg`, loads the model and runs a self-test (1 s of silence through the whole path)
 before it listens. Any failure logs one line and exits 1 (a flag syntax error exits 2). SIGTERM or SIGINT stops accepting, aborts the running
 transcription and exits (works as PID 1).
+
+Windows has no SIGTERM. Stop the server with Ctrl+C, or from another program by starting it in its own process group and
+sending `CTRL_BREAK_EVENT`. `TerminateProcess` (what most "kill" calls do there) skips the cleanup, so uploads being
+processed stay behind in `--tmp-dir`.
 
 ## API
 
@@ -197,10 +221,21 @@ long-lived state was measured and kept the idle memory at the peak of the larges
 - A deadline of `120 s + chunk length` per chunk applies, but it is best effort: a compute that never returns keeps the
   server busy until it's killed from outside.
 - No authentication or TLS. It binds to loopback by default; put a reverse proxy in front if you bind elsewhere.
-- Not covered: streaming, translations, diarization, CUDA, Metal and Windows builds.
+- Not covered: streaming, translations, diarization.
+- On Windows a decoder killed from outside looks like one that failed by itself, so that request returns 200 with the
+  transcript of what was decoded instead of 500. Crashes are still told apart.
 
 Logs go to stderr, one line per request (bytes, audio seconds, chunks, empty chunks, wall time, word count). They never
 contain transcript text or upload filenames.
+
+## Releasing
+
+Set `serverVersion` in `cmd/parakeet-server/main.go`, then push a matching `v*` tag. `.github/workflows/release.yml` builds
+the four archives, runs part of the integration suite against each one unpacked, and creates a draft release. The runners
+have no NVIDIA GPU, so CUDA is only checked for loading and falling back to the CPU: try the Windows archive on a real
+machine before publishing the draft. whisper.cpp's version comes from `WHISPER_CPP_TAG` in the Dockerfile.
+
+`scripts/build-whisper.sh` and `scripts/package.sh` do the same on your own machine for Linux and macOS.
 
 ## License and attribution
 

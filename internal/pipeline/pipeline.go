@@ -155,11 +155,20 @@ func isEmpty(c transcript.Chunk) bool {
 }
 
 // exitedWithStatus reports whether err is a process that ran to its own exit
-// with a non-zero status, as opposed to one killed by a signal.
+// with a non-zero status, as opposed to one killed by a signal or, on
+// Windows, by a crash. A process ended by TerminateProcess on Windows looks
+// like a plain exit and can't be told apart.
 func exitedWithStatus(err error) bool {
 	var ee *exec.ExitError
-	return errors.As(err, &ee) && ee.ProcessState != nil && ee.ProcessState.Exited()
+	return errors.As(err, &ee) && ee.ProcessState != nil && ee.ProcessState.Exited() && !crashStatus(ee.ExitCode())
 }
+
+// crashStatus reports whether code is a Windows NTSTATUS error such as
+// 0xC0000005 (access violation), which is what a crashed process exits with
+// there. Unix exit codes stop at 255. The range ends at 0xCFFFFFFF because
+// ffmpeg returns small negative numbers (0xFFFFFFFE and so on) for ordinary
+// errors.
+func crashStatus(code int) bool { return uint32(code)>>28 == 0xC }
 
 // transcribe runs one chunk under its own deadline and shifts the token times
 // by the chunk offset.
