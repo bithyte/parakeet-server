@@ -4,8 +4,8 @@
 # each other there, so the archive runs from wherever it's unpacked.
 # Usage: WHISPER_CPP_DIR=/path/to/whisper.cpp scripts/package.sh TARGET
 # TARGET is linux-x64-vulkan, linux-x64-cpu, darwin-arm64-metal or
-# windows-x64-cuda12 (from Git Bash; EXTRA_FILES_DIR holds the CUDA and MSVC
-# runtime DLLs to ship).
+# windows-x64-cuda12 (from Git Bash; EXTRA_FILES_DIR holds the cuBLAS and MSVC
+# runtime DLLs to ship, CUDA_PATH is the toolkit).
 set -euo pipefail
 shopt -s nullglob
 
@@ -42,10 +42,11 @@ darwin-*)
 	;;
 windows-*)
 	exe=parakeet-server.exe
-	: "${EXTRA_FILES_DIR:?set EXTRA_FILES_DIR}"
-	libs=("$libdir"/{parakeet,ggml,ggml-base,ggml-cuda}.dll "$libdir"/ggml-cpu-*.dll "$EXTRA_FILES_DIR"/*)
+	: "${EXTRA_FILES_DIR:?set EXTRA_FILES_DIR}" "${CUDA_PATH:?set CUDA_PATH}"
+	libs=("$libdir"/{parakeet,ggml,ggml-base,ggml-cuda}.dll "$libdir"/ggml-cpu-*.dll "$EXTRA_FILES_DIR"/*
+		"$(cygpath -u "$CUDA_PATH")/bin/cudart64_12.dll")
 	want=(parakeet.dll ggml.dll ggml-base.dll ggml-cuda.dll ggml-cpu-x64.dll ggml-cpu-haswell.dll
-		cublas64_12.dll cublasLt64_12.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
+		cudart64_12.dll cublas64_12.dll cublasLt64_12.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
 	;;
 *)
 	echo "unknown target $target" >&2
