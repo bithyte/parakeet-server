@@ -1,7 +1,8 @@
 # Compiles whisper.cpp with CUDA for Windows and publishes the DLLs as a
-# prerelease that release.yml downloads. Run it by hand after changing
-# WHISPER_CPP_TAG in the Dockerfile, then put the hash it prints into
-# scripts/windows-deps.sha256. To redo a version with other flags, delete its
+# prerelease. release.yml uses whisper.cpp's own CUDA binaries and doesn't need
+# this; it's the fallback for a version that has none. Run it by hand, put the
+# hash it prints into scripts/windows-deps.sha256, and make release.yml download
+# that prerelease. To redo a version with other flags, delete its
 # deps-whisper-* release and tag first.
 name: windows-deps
 

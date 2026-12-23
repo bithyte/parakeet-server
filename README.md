@@ -5,7 +5,8 @@ llama-swap, the OpenAI SDKs and plain curl scripts can use Parakeet without chan
 whisper.cpp's `libparakeet` in-process (the model stays loaded between requests) and shells out to `ffmpeg` to decode
 uploads. Long input is cut at silences into chunks, so memory stays bounded however long the recording is.
 
-Go standard library only, no third-party modules. Prebuilt for Linux (Vulkan or CPU), macOS (Metal) and Windows (CUDA).
+Go standard library only, no third-party modules. Prebuilt for Linux (Vulkan or CPU), macOS (Metal) and Windows (CUDA or
+Vulkan).
 
 ## Install
 
@@ -17,9 +18,14 @@ Go standard library only, no third-party modules. Prebuilt for Linux (Vulkan or 
 | `parakeet-server-v*-linux-x64-cpu.tar.gz` | CPU | glibc 2.34, libstdc++ (GCC 11) |
 | `parakeet-server-v*-darwin-arm64-metal.tar.gz` | Metal | macOS 14, Apple silicon |
 | `parakeet-server-v*-windows-x64-cuda12.zip` | CUDA 12 | an NVIDIA driver that supports CUDA 12 (the CUDA and MSVC runtime DLLs are in the archive, which makes it large) |
+| `parakeet-server-v*-windows-x64-vulkan.zip` | Vulkan | a GPU driver with Vulkan support (AMD, Intel or NVIDIA) |
 
 Each unpacks to one directory with the binary and its libraries side by side. Move that directory anywhere, but keep the
 files together. Models are a separate download, see [Build](#build).
+
+On Windows, take the CUDA archive for an NVIDIA GPU and the Vulkan one for anything else, or if you want the smaller
+download. With more than one GPU (a laptop with integrated and discrete graphics, say) the server uses device 0; if the
+startup log shows that's the wrong one, pass `--gpu-device 1`.
 
 If the GPU driver or loader is missing, the Linux and Windows builds still start and run on the CPU. The startup log lists
 the devices found. The macOS binaries aren't notarized: a browser download gets quarantined, and
@@ -231,13 +237,15 @@ contain transcript text or upload filenames.
 ## Releasing
 
 Set `serverVersion` in `cmd/parakeet-server/main.go`, then push a matching `v*` tag. `.github/workflows/release.yml` builds
-the four archives, runs part of the integration suite against each one unpacked, and creates a draft release. The runners
-have no NVIDIA GPU, so CUDA is only checked for loading and falling back to the CPU: try the Windows archive on a real
-machine before publishing the draft.
+the five archives, runs part of the integration suite against each one unpacked, and creates a draft release. The Windows
+runners have no GPU, so CUDA and Vulkan are only checked for loading and falling back to the CPU: try those archives on a
+real machine before publishing the draft.
 
-whisper.cpp's version comes from `WHISPER_CPP_TAG` in the Dockerfile. Its CUDA kernels take about 45 minutes to compile, so
-the Windows DLLs are built once per version by the `windows-deps` workflow and kept in a `deps-whisper-*` prerelease. After
-changing the tag, run that workflow by hand and put the hash it prints into `scripts/windows-deps.sha256`.
+whisper.cpp's version comes from `WHISPER_CPP_TAG` in the Dockerfile. The CUDA DLLs are whisper.cpp's own, which it attaches
+to `b*` tags rather than `v*` ones. After changing the version, set `WHISPER_BIN_TAG` and `WHISPER_BIN_SHA256` in
+`release.yml` to the `b*` release with the same sources (the workflow fails if they differ). If there's none with a CUDA 12
+zip, the `windows-deps` workflow compiles the DLLs in about 45 minutes and keeps them in a `deps-whisper-*` prerelease; its
+header says how to use them.
 
 `scripts/build-whisper.sh` and `scripts/package.sh` do the same on your own machine for Linux and macOS.
 

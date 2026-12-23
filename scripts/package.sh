@@ -3,9 +3,10 @@
 # archive into dist/. The binary and its libs sit in one directory and find
 # each other there, so the archive runs from wherever it's unpacked.
 # Usage: WHISPER_CPP_DIR=/path/to/whisper.cpp scripts/package.sh TARGET
-# TARGET is linux-x64-vulkan, linux-x64-cpu, darwin-arm64-metal or
-# windows-x64-cuda12 (from Git Bash, with LIBDIR holding exactly the DLLs to
-# ship, runtimes included, as windows-deps.yml packs them).
+# TARGET is linux-x64-vulkan, linux-x64-cpu, darwin-arm64-metal,
+# windows-x64-cuda12 or windows-x64-vulkan (the last two from Git Bash, with
+# LIBDIR holding exactly the DLLs to ship, runtimes included, as release.yml
+# collects them).
 set -euo pipefail
 shopt -s nullglob
 
@@ -44,8 +45,16 @@ windows-*)
 	exe=parakeet-server.exe
 	: "${LIBDIR:?set LIBDIR}"
 	libs=("$libdir"/*)
-	want=(parakeet.dll ggml.dll ggml-base.dll ggml-cuda.dll ggml-cpu-x64.dll ggml-cpu-haswell.dll
-		cudart64_12.dll cublas64_12.dll cublasLt64_12.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
+	want=(parakeet.dll ggml.dll ggml-base.dll ggml-cpu-x64.dll ggml-cpu-haswell.dll
+		msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
+	case $target in
+	windows-x64-cuda12) want+=(ggml-cuda.dll cudart64_12.dll cublas64_12.dll cublasLt64_12.dll LICENSE-CUDA) ;;
+	windows-x64-vulkan) want+=(ggml-vulkan.dll) ;;
+	*)
+		echo "unknown target $target" >&2
+		exit 1
+		;;
+	esac
 	;;
 *)
 	echo "unknown target $target" >&2
@@ -66,8 +75,9 @@ for f in "${want[@]}"; do
 	[ ${#found[@]} -gt 0 ] || { echo "$f is missing from $out" >&2; exit 1; }
 done
 
-# A DLL that's neither shipped nor part of Windows or the NVIDIA driver stops
-# the server (or, for ggml-cuda.dll, silently the GPU) on a clean machine.
+# A DLL that's neither shipped nor part of Windows or the GPU driver stops the
+# server (or, for ggml-cuda.dll and ggml-vulkan.dll, silently the GPU) on a
+# clean machine.
 if [[ $target == windows-* ]]; then
 	shipped=$(cd "$out" && ls | tr '[:upper:]' '[:lower:]')
 	bad=0
@@ -76,7 +86,7 @@ if [[ $target == windows-* ]]; then
 		[ -n "$imports" ] || { echo "no imports read from $f" >&2; exit 1; }
 		for dll in $imports; do
 			case $dll in
-			kernel32.dll | advapi32.dll | msvcrt.dll | ucrtbase.dll | api-ms-win-* | nvcuda.dll) continue ;;
+			kernel32.dll | advapi32.dll | msvcrt.dll | ucrtbase.dll | api-ms-win-* | nvcuda.dll | vulkan-1.dll) continue ;;
 			esac
 			grep -qxF "$dll" <<<"$shipped" || { echo "$f needs $dll, which isn't shipped" >&2; bad=1; }
 		done

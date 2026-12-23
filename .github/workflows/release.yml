@@ -11,7 +11,6 @@ on:
       - .github/workflows/release.yml
       - scripts/build-whisper.sh
       - scripts/package.sh
-      - scripts/windows-deps.sha256
       - internal/parakeet/**
       - integration/**
   workflow_dispatch:
@@ -150,14 +149,25 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  # nvcc only works with MSVC and cgo only with MinGW, so whisper.cpp is built
-  # with the first (in windows-deps.yml) and the server with the second. They
-  # meet at a C API.
+  # CUDA and Vulkan builds of ggml need MSVC and cgo needs MinGW, so whisper.cpp
+  # comes from the first and the server from the second. They meet at a C API.
   windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows-x64-cuda12, windows-x64-vulkan]
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
-      TARGET: windows-x64-cuda12
+      TARGET: ${{ matrix.target }}
+      # whisper.cpp attaches its binaries to b* tags, not to v* ones. This is
+      # the one with the same sources as WHISPER_CPP_TAG in the Dockerfile.
+      WHISPER_BIN_TAG: b5907
+      WHISPER_BIN_SHA256: 34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039
+      # From redistrib_12.4.1.json on the same server.
+      CUDART_SHA256: 6a1c32e68ee1a95ca17334691ff9ad1ffe7f352c24a083d55e4c96b8063b2bcb
+      VULKAN_SDK_VERSION: 1.4.363.1
+      VULKAN_SDK_SHA256: c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -167,26 +177,67 @@ jobs:
       - name: Fetch whisper.cpp
         run: |
           tag=$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)
+          echo "WHISPER_TAG=$tag" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "$tag" https://github.com/ggml-org/whisper.cpp whisper.cpp
-      # Compiling the CUDA kernels takes 45 minutes, so windows-deps.yml does it
-      # once per whisper.cpp version and keeps the DLLs in a prerelease.
-      - name: Fetch the compiled whisper.cpp DLLs
-        env:
-          GH_TOKEN: ${{ github.token }}
+          mkdir dlls
+      - name: Fetch whisper.cpp's CUDA build
+        if: matrix.target == 'windows-x64-cuda12'
         run: |
-          deps=deps-whisper-$(sed -n 's/^ARG WHISPER_CPP_TAG=//p' Dockerfile)-cuda12
-          gh release download "$deps" --repo "$GITHUB_REPOSITORY" --pattern whisper-dlls-windows-x64-cuda12.zip || {
-            echo "::error::no $deps release; run the windows-deps workflow and update scripts/windows-deps.sha256"
+          git -C whisper.cpp fetch --depth 1 origin tag "$WHISPER_BIN_TAG"
+          git -C whisper.cpp diff --exit-code --stat "$WHISPER_TAG" "$WHISPER_BIN_TAG" -- include src ggml ':!*CMakeLists.txt' || {
+            echo "::error::$WHISPER_BIN_TAG and $WHISPER_TAG have different sources; update WHISPER_BIN_TAG and its hash"
             exit 1
           }
-          sha256sum -c scripts/windows-deps.sha256
-          7z x -odlls whisper-dlls-windows-x64-cuda12.zip > /dev/null
+          curl -fsSL --retry 3 -o whisper-bin.zip \
+            "https://github.com/ggml-org/whisper.cpp/releases/download/$WHISPER_BIN_TAG/whisper-bin-win-cuda-12.4.0-x64.zip"
+          echo "$WHISPER_BIN_SHA256  whisper-bin.zip" | sha256sum -c
+          7z x -owhisper-bin whisper-bin.zip > /dev/null
+          cp whisper-bin/Release/{parakeet,ggml,ggml-base,ggml-cuda,ggml-cpu-*,cudart64_12,cublas64_12,cublasLt64_12}.dll dlls/
+          # That zip has NVIDIA's DLLs but not their license.
+          curl -fsSL --retry 3 -o cudart.zip \
+            https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.4.127-archive.zip
+          echo "$CUDART_SHA256  cudart.zip" | sha256sum -c
+          7z x -ocudart cudart.zip > /dev/null
+          cp cudart/*/LICENSE dlls/LICENSE-CUDA
+      - name: Install the Vulkan SDK
+        if: matrix.target == 'windows-x64-vulkan'
+        run: |
+          curl -fsSL --retry 3 -o sdk.exe "https://sdk.lunarg.com/sdk/download/$VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$VULKAN_SDK_VERSION.exe"
+          echo "$VULKAN_SDK_SHA256  sdk.exe" | sha256sum -c
+          ./sdk.exe --root "C:\\VulkanSDK\\$VULKAN_SDK_VERSION" --accept-licenses --default-answer --confirm-command install
+          echo "VULKAN_SDK=C:\\VulkanSDK\\$VULKAN_SDK_VERSION" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=C:\\VulkanSDK\\$VULKAN_SDK_VERSION" >> "$GITHUB_ENV"
+          echo "C:\\VulkanSDK\\$VULKAN_SDK_VERSION\\Bin" >> "$GITHUB_PATH"
+      # whisper.cpp has no Vulkan binaries for Windows.
+      - name: Build whisper.cpp with Vulkan
+        if: matrix.target == 'windows-x64-vulkan'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S whisper.cpp -B whisper.cpp\build -G Ninja ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON ^
+            -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON ^
+            -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF ^
+            -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_TESTS=OFF ^
+            -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_IS_DEV=OFF || exit /b 1
+          cmake --build whisper.cpp\build || exit /b 1
+          for %%f in (parakeet ggml ggml-base ggml-vulkan) do copy "whisper.cpp\build\bin\%%f.dll" dlls\ || exit /b 1
+          copy whisper.cpp\build\bin\ggml-cpu-*.dll dlls\ || exit /b 1
+      - name: Add the MSVC runtime
+        run: |
+          redist=$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC"/14.*/x64 | sort -V | tail -1)
+          cp "$redist"/Microsoft.VC143.CRT/{msvcp140,vcruntime140,vcruntime140_1}.dll dlls/
+          # Only whisper.cpp's own binaries use OpenMP.
+          if [ "$TARGET" = windows-x64-cuda12 ]; then
+            cp "$redist"/Microsoft.VC143.OPENMP/vcomp140.dll dlls/
+          fi
       - name: Package
         run: |
           root=$(cygpath -m "$PWD")
           WHISPER_CPP_DIR=$root/whisper.cpp LIBDIR=$root/dlls scripts/package.sh "$TARGET"
-      # There's no NVIDIA GPU or driver here: this covers the CPU fallback.
-      # CUDA itself has to be tried on a real machine before publishing.
+      # There's no GPU or driver here: this covers the CPU fallback. CUDA and
+      # Vulkan have to be tried on a real machine before publishing.
       - name: Test the unpacked archive
         run: |
           choco install ffmpeg -y --no-progress
@@ -215,13 +266,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          # Otherwise the Windows zips are unpacked into directories.
+          skip-decompress: true
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
           files=(parakeet-server-*)
-          [ ${#files[@]} -eq 4 ] || { ls -l; exit 1; }
+          [ ${#files[@]} -eq 5 ] || { ls -l; exit 1; }
           sha256sum "${files[@]}" | tee SHA256SUMS
           # Keep the deps-* prereleases out of the "changes since" lookup.
           prev=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases -L 1 --json tagName --jq '.[0].tagName // ""')
