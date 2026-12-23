@@ -5,7 +5,7 @@
 # Usage: WHISPER_CPP_DIR=/path/to/whisper.cpp scripts/package.sh TARGET
 # TARGET is linux-x64-vulkan, linux-x64-cpu, darwin-arm64-metal,
 # windows-x64-cuda12 or windows-x64-vulkan (the last two from Git Bash, with
-# LIBDIR holding exactly the DLLs to ship, runtimes included, as release.yml
+# LIBDIR holding exactly the DLLs to ship, runtimes included, as ci.yml
 # collects them).
 set -euo pipefail
 shopt -s nullglob

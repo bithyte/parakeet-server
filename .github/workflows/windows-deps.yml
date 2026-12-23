@@ -1,8 +1,8 @@
 # Compiles whisper.cpp with CUDA for Windows and publishes the DLLs as a
-# prerelease. release.yml uses whisper.cpp's own CUDA binaries and doesn't need
+# prerelease. ci.yml uses whisper.cpp's own CUDA binaries and doesn't need
 # this; it's the fallback for a version that has none. Run it by hand, put the
-# hash it prints into scripts/windows-deps.sha256, and make release.yml download
-# that prerelease. To redo a version with other flags, delete its
+# hash it prints into scripts/windows-deps.sha256, and make ci.yml download that
+# prerelease. To redo a version with other flags, delete its
 # deps-whisper-* release and tag first.
 name: windows-deps
 

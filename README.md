@@ -236,14 +236,17 @@ contain transcript text or upload filenames.
 
 ## Releasing
 
-Set `serverVersion` in `cmd/parakeet-server/main.go`, then push a matching `v*` tag. `.github/workflows/release.yml` builds
-the five archives, runs part of the integration suite against each one unpacked, and creates a draft release. The Windows
-runners have no GPU, so CUDA and Vulkan are only checked for loading and falling back to the CPU: try those archives on a
-real machine before publishing the draft.
+`.github/workflows/ci.yml` runs on every branch push: the unit tests, then all five archives, each one unpacked and run
+through part of the integration suite.
+
+To release, set `serverVersion` in `cmd/parakeet-server/main.go` and push a matching `v*` tag. Nothing else starts
+`.github/workflows/release.yml`, which does the same as CI and then creates a draft release. The Windows runners have no GPU,
+so CUDA and Vulkan are only checked for loading and falling back to the CPU: try those archives on a real machine before
+publishing the draft.
 
 whisper.cpp's version comes from `WHISPER_CPP_TAG` in the Dockerfile. The CUDA DLLs are whisper.cpp's own, which it attaches
 to `b*` tags rather than `v*` ones. After changing the version, set `WHISPER_BIN_TAG` and `WHISPER_BIN_SHA256` in
-`release.yml` to the `b*` release with the same sources (the workflow fails if they differ). If there's none with a CUDA 12
+`ci.yml` to the `b*` release with the same sources (the workflow fails if they differ). If there's none with a CUDA 12
 zip, the `windows-deps` workflow compiles the DLLs in about 45 minutes and keeps them in a `deps-whisper-*` prerelease; its
 header says how to use them.
 
